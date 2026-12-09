@@ -23,12 +23,114 @@ class PaymentSlip(models.Model):
         return "02. Boleto"
 
 class Cash(models.Model):
+    """03. Caixa — lançamentos do Livro Caixa Físico.
+
+    Entradas são armazenadas com valor positivo e saídas com valor negativo.
+    A competência (``scope``) é normalizada para o primeiro dia do mês.
+    """
+
+    class ReleaseType(models.TextChoices):
+        INFLOW = "inflow", "Entrada"
+        OUTFLOW = "outflow", "Saída"
+
     class Meta:
         app_label = 'financial'
         verbose_name = "03. Caixa"
-        verbose_name_plural = "03. Caixa"
+        verbose_name_plural = "03. Caixas"
+        ordering = ["-transactionDate", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                check=(
+                    models.Q(releaseType="inflow", value__gt=0)
+                    | models.Q(releaseType="outflow", value__lt=0)
+                ),
+                name="ck_cash_value_sign_matches_release_type",
+                violation_error_message=(
+                    "O valor deve ser positivo para entrada e negativo para "
+                    "saída."
+                ),
+            ),
+        ]
+
+    cashAccount = models.ForeignKey(
+        "administrative.CashAccount",
+        on_delete=models.PROTECT,
+        related_name="cash_entries",
+        verbose_name="Conta de Caixa",
+        help_text="Conta caixa à qual o lançamento pertence.",
+    )
+    releaseType = models.CharField(
+        max_length=20,
+        choices=ReleaseType.choices,
+        verbose_name="Tipo de lançamento",
+    )
+    transactionDate = models.DateField(
+        verbose_name="Data de movimentação",
+    )
+    scope = models.DateField(
+        verbose_name="Competência",
+        help_text="Competência normalizada para o primeiro dia do mês.",
+    )
+    documentNumber = models.CharField(
+        max_length=100,
+        blank=True,
+        verbose_name="Número do documento",
+    )
+    value = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        verbose_name="Valor",
+        help_text=(
+            "Informe o valor sem o símbolo R$. Entrada é armazenada como "
+            "positiva e saída como negativa."
+        ),
+    )
+    notes = models.TextField(
+        blank=True,
+        verbose_name="Observações",
+    )
+    is_active = models.BooleanField(
+        default=True,
+        verbose_name="Ativo",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="created_cash_entries",
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Criado por",
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="updated_cash_entries",
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Atualizado por",
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Criado em",
+    )
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        verbose_name="Atualizado em",
+    )
+
+    def save(self, *args, **kwargs):
+        if self.scope:
+            self.scope = self.scope.replace(day=1)
+        super().save(*args, **kwargs)
 
     def __str__(self):
+        if self.pk:
+            return (
+                f"Caixa #{self.pk} - {self.cashAccount} - "
+                f"{self.transactionDate:%d/%m/%Y}"
+            )
         return "03. Caixa"
 
 class Collection(models.Model):

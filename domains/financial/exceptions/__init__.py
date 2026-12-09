@@ -1,4 +1,6 @@
 from domains.financial.exceptions.financial_exceptions import (
+    CashError,
+    CashValidationError,
     CollectionError,
     CollectionTransitionError,
     CollectionValidationError,
@@ -9,6 +11,8 @@ from domains.financial.exceptions.financial_exceptions import (
 )
 
 __all__ = [
+    "CashError",
+    "CashValidationError",
     "CollectionError",
     "CollectionTransitionError",
     "CollectionValidationError",

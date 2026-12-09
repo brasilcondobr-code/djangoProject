@@ -3,6 +3,16 @@ class FinancialException(Exception):
     pass
 
 
+class CashError(FinancialException):
+    """Base error for the Cash domain."""
+    pass
+
+
+class CashValidationError(CashError):
+    """Validation error for a Cash record."""
+    pass
+
+
 class NewReleaseError(FinancialException):
     """Base error for the NewRelease domain."""
     pass

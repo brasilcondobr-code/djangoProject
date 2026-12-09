@@ -19,6 +19,7 @@ from domains.financial.repositories import FinancialRepository
 from domains.residents.models import Resident
 
 from .forms import (
+    CashForm,
     CollectionCreditForm,
     CollectionCreditFormSet,
     CollectionForm,
@@ -30,7 +31,7 @@ from .models import (
     Agreement, PaymentSlip, Cash, Collection, CollectionCredit, Shopping,
     Loan, NewRelease, Payment, Apportionment, Receipt, BankTransfer
 )
-from .services import CollectionService, NewReleaseService
+from .services import CashService, CollectionService, NewReleaseService
 
 
 def _static_with_mtime(path):
@@ -56,10 +57,6 @@ class AgreementAdmin(admin.ModelAdmin):
 
 @admin.register(PaymentSlip)
 class PaymentSlipAdmin(admin.ModelAdmin):
-    pass
-
-@admin.register(Cash)
-class CashAdmin(admin.ModelAdmin):
     pass
 
 @admin.register(Shopping)
@@ -107,6 +104,185 @@ class ScopeMonthFilter(admin.SimpleListFilter):
             )
         except (AttributeError, TypeError, ValueError):
             return queryset
+
+
+@admin.register(Cash)
+class CashAdmin(admin.ModelAdmin):
+    """Administração do módulo 03. Caixa.
+
+    Lançamentos são criados, consultados e excluídos. A edição é bloqueada
+    para preservar o histórico do Livro Caixa. A auditoria é somente leitura
+    e preenchida pelo servidor.
+    """
+
+    form = CashForm
+    list_display = (
+        "id",
+        "cashAccount",
+        "release_type_display",
+        "transactionDate",
+        "scope_display",
+        "documentNumber",
+        "value_display",
+        "is_active",
+    )
+    list_display_links = ("id", "cashAccount")
+    list_filter = (
+        "releaseType",
+        ScopeMonthFilter,
+        "is_active",
+        "cashAccount__condominium",
+    )
+    search_fields = (
+        "cashAccount__cash_account",
+        "cashAccount__condominium__name",
+        "documentNumber",
+        "notes",
+    )
+    autocomplete_fields = ("cashAccount",)
+    readonly_fields = (
+        "created_by",
+        "updated_by",
+        "created_at",
+        "updated_at",
+    )
+    list_select_related = (
+        "cashAccount",
+        "cashAccount__condominium",
+        "created_by",
+        "updated_by",
+    )
+    list_per_page = 25
+    ordering = ("-transactionDate", "-id")
+    actions = ("excluir_lancamentos",)
+    save_on_top = True
+    jazzmin_section_order = ("Principal", "Auditoria")
+
+    fieldsets = (
+        (
+            "Principal",
+            {
+                "fields": (
+                    "cashAccount",
+                    "releaseType",
+                    "transactionDate",
+                    "scope",
+                    "documentNumber",
+                    "value",
+                    "notes",
+                ),
+            },
+        ),
+        (
+            "Auditoria",
+            {
+                "fields": (
+                    "is_active",
+                    "created_by",
+                    "updated_by",
+                    "created_at",
+                    "updated_at",
+                ),
+            },
+        ),
+    )
+
+    @property
+    def media(self):
+        extra = "" if settings.DEBUG else ".min"
+        return super().media + forms.Media(
+            css={"all": ("css/cash_admin.css",)},
+            js=(
+                f"admin/js/vendor/jquery/jquery{extra}.js",
+                "js/jquery.mask.min.js",
+                "admin/js/jquery.init.js",
+                _static_with_mtime("js/cash_admin.js"),
+            ),
+        )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related(
+            "cashAccount",
+            "cashAccount__condominium",
+            "created_by",
+            "updated_by",
+        )
+
+    def has_change_permission(self, request, obj=None):
+        if obj is not None:
+            return False
+        return super().has_change_permission(request, obj)
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj is not None:
+            return [field.name for field in self.model._meta.fields]
+        return super().get_readonly_fields(request, obj)
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
+    def save_model(self, request, obj, form, change):
+        CashService.save_instance(
+            obj,
+            user=request.user,
+            is_new=not change,
+        )
+
+    def delete_model(self, request, obj):
+        CashService.delete_instance(obj, user=request.user)
+
+    @admin.action(
+        description="Excluir lançamentos selecionados",
+        permissions=("delete",),
+    )
+    def excluir_lancamentos(self, request, queryset):
+        results = CashService.delete_many(
+            list(queryset.values_list("pk", flat=True)),
+            user=request.user,
+        )
+        self._report_results(request, results, "excluído(s)")
+
+    def _report_results(self, request, results, success_label):
+        successes = [
+            result["id"] for result in results if result["success"]
+        ]
+        failures = [
+            result for result in results if not result["success"]
+        ]
+
+        if successes:
+            ids = ", ".join(str(pk) for pk in successes)
+            self.message_user(
+                request,
+                f"{len(successes)} registro(s) {success_label}: "
+                f"IDs {ids}.",
+                messages.SUCCESS,
+            )
+
+        for failure in failures:
+            self.message_user(
+                request,
+                f"ID {failure['id']}: {failure['reason']}",
+                messages.WARNING,
+            )
+
+    @admin.display(description="Tipo", ordering="releaseType")
+    def release_type_display(self, obj):
+        return obj.get_releaseType_display()
+
+    @admin.display(description="Competência", ordering="scope")
+    def scope_display(self, obj):
+        if not obj.scope:
+            return "-"
+        return date_format(obj.scope, "F/Y").capitalize()
+
+    @admin.display(description="Valor", ordering="value")
+    def value_display(self, obj):
+        if obj.value is None:
+            return "-"
+        return number_format(obj.value, 2, force_grouping=True)
 
 
 class CollectionCreditInline(admin.TabularInline):

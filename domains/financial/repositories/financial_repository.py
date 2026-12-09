@@ -21,6 +21,23 @@ class FinancialRepository:
         return Cash.objects.all()
 
     @staticmethod
+    def get_cash_by_id(cash_id):
+        try:
+            return Cash.objects.select_related(
+                "cashAccount",
+                "cashAccount__condominium",
+                "created_by",
+                "updated_by",
+            ).get(pk=cash_id)
+        except Cash.DoesNotExist:
+            return None
+
+    @staticmethod
+    def get_cash_for_update(cash_id):
+        """Obtém o lançamento com bloqueio de linha (exige transação ativa)."""
+        return Cash.objects.select_for_update().get(pk=cash_id)
+
+    @staticmethod
     def get_all_collections():
         return Collection.objects.all()
 

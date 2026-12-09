@@ -8,14 +8,21 @@ from django.urls import reverse_lazy
 from django.utils import timezone
 from django.utils.formats import number_format
 
-from domains.administrative.models import ChartOfAccount
+from domains.administrative.models import CashAccount, ChartOfAccount
 from domains.financial.exceptions import (
+    CashValidationError,
     CollectionValidationError,
     NewReleaseValidationError,
 )
 from domains.financial.labels import paymaster_label
-from domains.financial.models import Collection, CollectionCredit, NewRelease
+from domains.financial.models import (
+    Cash,
+    Collection,
+    CollectionCredit,
+    NewRelease,
+)
 from domains.financial.repositories import FinancialRepository
+from domains.financial.services.cash_service import CashService
 from domains.financial.services.collection_service import CollectionService
 from domains.financial.services.newrelease_service import NewReleaseService
 from domains.parameters.models import FinancialTransaction
@@ -318,6 +325,208 @@ class NewReleaseForm(forms.ModelForm):
             )
 
         return cleaned_data
+
+
+class CashForm(forms.ModelForm):
+    """Formulário do módulo 03. Caixa."""
+
+    scope = forms.CharField(
+        label="Competência",
+        max_length=7,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control mask-scope",
+                "placeholder": "MM-AAAA",
+                "inputmode": "numeric",
+                "autocomplete": "off",
+            }
+        ),
+        help_text="Informe o mês e o ano no formato MM-AAAA.",
+    )
+
+    value = forms.CharField(
+        label="Valor",
+        max_length=20,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control mask-currency",
+                "placeholder": "0,00",
+                "inputmode": "decimal",
+                "autocomplete": "off",
+            }
+        ),
+        help_text=(
+            "Informe o valor sem o símbolo R$. Entrada aparece como positivo "
+            "e saída como negativo."
+        ),
+    )
+
+    class Meta:
+        model = Cash
+        fields = (
+            "cashAccount",
+            "releaseType",
+            "transactionDate",
+            "scope",
+            "documentNumber",
+            "value",
+            "notes",
+            "is_active",
+        )
+        widgets = {
+            "releaseType": forms.RadioSelect(),
+            "transactionDate": ISODateInput(attrs={"class": "form-control"}),
+            "documentNumber": forms.TextInput(
+                attrs={
+                    "class": "form-control",
+                    "maxlength": "100",
+                    "placeholder": "Opcional",
+                }
+            ),
+            "notes": forms.Textarea(
+                attrs={
+                    "class": "form-control",
+                    "rows": 3,
+                    "placeholder": "Observações adicionais",
+                }
+            ),
+            "is_active": forms.CheckboxInput(
+                attrs={"class": "form-check-input"}
+            ),
+        }
+        labels = {
+            "cashAccount": "Conta de Caixa",
+            "releaseType": "Tipo de lançamento",
+            "transactionDate": "Data de movimentação",
+            "scope": "Competência",
+            "documentNumber": "Número do documento",
+            "value": "Valor",
+            "notes": "Observações",
+            "is_active": "Ativo",
+        }
+        help_texts = {
+            "cashAccount": "Selecione a conta caixa do lançamento.",
+            "releaseType": (
+                "Entrada é armazenada como positiva e saída como negativa."
+            ),
+            "transactionDate": "Informe a data efetiva da movimentação.",
+            "documentNumber": "Número do documento (opcional).",
+            "notes": "Observações adicionais (opcional).",
+            "is_active": "Indica se o lançamento está ativo.",
+        }
+        error_messages = {
+            "cashAccount": {
+                "required": "Selecione a conta de caixa.",
+                "invalid_choice": "Selecione uma conta de caixa válida.",
+            },
+            "releaseType": {
+                "required": "Selecione o tipo de lançamento.",
+                "invalid_choice": "Selecione um tipo de lançamento válido.",
+            },
+            "transactionDate": {
+                "required": "Informe a data de movimentação.",
+                "invalid": "Informe uma data válida.",
+            },
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        # No Admin, a visualização de um registro sem permissão de alteração
+        # cria um formulário somente leitura com os campos excluídos. Por isso
+        # os ajustes abaixo só são aplicados quando o campo existe.
+        if "releaseType" in self.fields:
+            # Remove a opção vazia que o Django adiciona por padrão a campos
+            # com choices sem default. O tipo de lançamento é obrigatório.
+            self.fields["releaseType"].choices = Cash.ReleaseType.choices
+
+        if "cashAccount" in self.fields:
+            account_qs = CashAccount.objects.select_related("condominium")
+            if (
+                self.instance
+                and self.instance.pk
+                and self.instance.cashAccount_id
+            ):
+                account_qs = account_qs.filter(
+                    Q(is_active=True) | Q(pk=self.instance.cashAccount_id)
+                )
+            else:
+                account_qs = account_qs.filter(is_active=True)
+            self.fields["cashAccount"].queryset = account_qs.order_by(
+                "condominium__name",
+                "cash_account",
+            )
+
+        if not self.is_bound:
+            today = timezone.localdate()
+            if not self.initial.get("transactionDate"):
+                self.initial["transactionDate"] = today
+            initial_scope = self.initial.get("scope")
+            if isinstance(initial_scope, date):
+                self.initial["scope"] = initial_scope.strftime("%m-%Y")
+            elif not initial_scope:
+                self.initial["scope"] = today.strftime("%m-%Y")
+            if not self.initial.get("releaseType"):
+                self.initial["releaseType"] = Cash.ReleaseType.INFLOW
+
+        if (
+            not self.is_bound
+            and self.instance
+            and self.instance.pk
+            and self.instance.value is not None
+        ):
+            self.initial["value"] = number_format(
+                self.instance.value,
+                2,
+                force_grouping=True,
+            )
+
+    def clean_cashAccount(self):
+        account = self.cleaned_data.get("cashAccount")
+        if account is not None and not account.is_active:
+            raise forms.ValidationError(
+                "A conta de caixa selecionada está inativa."
+            )
+        return account
+
+    def clean_scope(self):
+        raw = (self.cleaned_data.get("scope") or "").strip()
+        if not re.fullmatch(r"\d{2}-\d{4}", raw):
+            raise forms.ValidationError(
+                "Informe a competência no formato MM-AAAA."
+            )
+        try:
+            parsed = datetime.strptime(raw, "%m-%Y").date()
+        except ValueError as exc:
+            raise forms.ValidationError(
+                "Informe uma competência válida no formato MM-AAAA."
+            ) from exc
+        return parsed.replace(day=1)
+
+    def clean_value(self):
+        try:
+            magnitude = CashService.parse_value(
+                self.cleaned_data.get("value")
+            )
+        except CashValidationError as exc:
+            raise forms.ValidationError(str(exc))
+
+        if magnitude is None:
+            raise forms.ValidationError("Informe o valor do lançamento.")
+
+        try:
+            return CashService.apply_sign(
+                magnitude,
+                self.cleaned_data.get("releaseType"),
+            )
+        except CashValidationError as exc:
+            raise forms.ValidationError(str(exc))
+
+    def clean_documentNumber(self):
+        return (self.cleaned_data.get("documentNumber") or "").strip()
+
+    def clean_notes(self):
+        return (self.cleaned_data.get("notes") or "").strip()
 
 
 class CollectionForm(forms.ModelForm):

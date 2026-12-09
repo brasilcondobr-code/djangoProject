@@ -6,12 +6,18 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
-from domains.administrative.models import ChartOfAccount
+from domains.administrative.models import (
+    Bank,
+    BankAccount,
+    CashAccount,
+    ChartOfAccount,
+)
 from domains.condominium.models import Condominium
-from domains.financial.models import NewRelease
+from domains.financial.models import Cash, NewRelease
 from domains.parameters.models import (
     Accountingclasstypes,
     Addresses,
+    BankAccountType,
     ChartofaccountsStatus,
     Chartofaccountstype,
     ResidentType,
@@ -231,6 +237,74 @@ def _chart_account_other(
         status=_account_status,
         effective_start_date=date(2026, 1, 1),
     )
+
+
+@pytest.fixture
+def _bank():
+    return Bank.objects.create(
+        compe=341,
+        bank_name="Itaú",
+        is_active=True,
+    )
+
+
+@pytest.fixture
+def _bank_account_type():
+    return BankAccountType.objects.create(description="Conta Corrente")
+
+
+@pytest.fixture
+def _bank_account(_bank, _condo, _bank_account_type):
+    return BankAccount.objects.create(
+        bank=_bank,
+        condominium=_condo,
+        account_type=_bank_account_type,
+        initial_balance_date=date(2024, 1, 1),
+        account_name="Conta Principal",
+        agency="1234",
+        account_number="12345",
+        account_digit="1",
+        is_active=True,
+    )
+
+
+@pytest.fixture
+def _cash_account(_condo, _bank_account, _chart_account):
+    return CashAccount.objects.create(
+        condominium=_condo,
+        bank_account=_bank_account,
+        chart_of_account=_chart_account,
+        is_active=True,
+    )
+
+
+@pytest.fixture
+def _cash(_cash_account, _user):
+    return Cash.objects.create(
+        cashAccount=_cash_account,
+        releaseType=Cash.ReleaseType.INFLOW,
+        transactionDate=date(2026, 1, 10),
+        scope=date(2026, 1, 1),
+        documentNumber="DOC-001",
+        value=Decimal("150.00"),
+        notes="",
+        created_by=_user,
+        updated_by=_user,
+    )
+
+
+@pytest.fixture
+def _valid_cash_form_data(_cash_account):
+    return {
+        "cashAccount": _cash_account.pk,
+        "releaseType": Cash.ReleaseType.INFLOW,
+        "transactionDate": "2026-01-10",
+        "scope": "01-2026",
+        "documentNumber": "DOC-001",
+        "value": "150,00",
+        "notes": "",
+        "is_active": "on",
+    }
 
 
 @pytest.fixture
