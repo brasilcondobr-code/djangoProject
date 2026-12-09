@@ -1,6 +1,7 @@
 import csv
-from django.http import HttpResponse
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.db import IntegrityError
+from django.http import HttpResponse, HttpResponseRedirect
 from domains.residents.models import Documents, Visitor, RealEstateAgency, Emergency, Vehicle, Animal, CondominiumUnit, Resident
 from domains.residents.forms import CondominiumUnitFormAdmin, RealEstateAgencyFormAdmin, ResidentFormAdmin, VehicleFormAdmin, VisitorFormAdmin
 
@@ -167,13 +168,13 @@ class ResidentAdmin(ExportCSVMixin, admin.ModelAdmin):
     list_display = ('name', 'type_of_resident', 'phone', 'email', 'unit', 'photo', 'is_active')
     search_fields = ('unit__unit_number', 'name', 'email')
     list_filter = ('type_of_resident', 'is_active')
-    readonly_fields = ('created_at', 'updated_at', 'api_status', 'retorno_api', 'date_time_appointment')
+    readonly_fields = ('created_at', 'updated_at', 'created_by', 'updated_by', 'api_status', 'retorno_api', 'date_time_appointment')
     list_per_page = 25
     ordering = ['-created_at']
     
     fieldsets = (
-        (None, {
-            'fields': ('unit', 'type_of_resident', 'name', 'email', 'phone', 'cpf', 'rg', 'sex', 'date_of_birth', 'profission', 'photo', 'is_primary', 'is_resident', 'is_active'),
+        ('Principal', {
+            'fields': ('unit', 'type_of_resident', 'name', 'email', 'phone', 'cpf', 'rg', 'sex', 'date_of_birth', 'profission', 'photo', 'is_primary', 'payer', 'is_resident'),
         }),
         ('Receita Federal', {
             'fields': ('situation', 'regular', 'death', 'api_status', 'retorno_api', 'date_time_appointment'),
@@ -181,7 +182,34 @@ class ResidentAdmin(ExportCSVMixin, admin.ModelAdmin):
         ('Antecedentes', {
             'fields': ('certificate_presentation_date', 'certificate_validity', 'observations_certificate', 'certificate_file'),
         }),
+        ('Auditoria', {
+            'fields': ('is_active', 'created_by', 'updated_by', 'created_at', 'updated_at'),
+        }),
     )
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.created_by = request.user
+        obj.updated_by = request.user
+        super().save_model(request, obj, form, change)
+
+    def changeform_view(self, request, object_id=None, form_url='', extra_context=None):
+        try:
+            return super().changeform_view(request, object_id, form_url, extra_context)
+        except IntegrityError as exc:
+            error_text = str(exc)
+            payer_error_markers = (
+                'uniq_resident_payer_per_unit',
+                'UNIQUE constraint failed: residents_resident.unit',
+            )
+            if not any(marker in error_text for marker in payer_error_markers):
+                raise
+            self.message_user(
+                request,
+                'Não é possível registrar mais de um pagador por condomínio/unidade.',
+                messages.ERROR,
+            )
+            return HttpResponseRedirect(request.get_full_path())
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('unit')

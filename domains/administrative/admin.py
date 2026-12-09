@@ -1,10 +1,10 @@
 from django.contrib import admin, messages
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
-from django.db import models
-from django.http import HttpResponse
+from django.db import IntegrityError, models
+from django.http import HttpResponse, HttpResponseRedirect
  
-from domains.administrative.models import Bank, Infraction, BankAccount
+from domains.administrative.models import Bank, Infraction, BankAccount, CashAccount
 from domains.administrative.models.circular import Circular
 from domains.administrative.models.documents import Documents
 from domains.administrative.models.meters import Meters
@@ -16,7 +16,7 @@ from domains.administrative.models.task_history import TaskHistory
 from domains.administrative.models.virtual_meeting import VirtualMeeting
 from domains.administrative.models.virtual_meeting_topic import VirtualMeetingTopic
 from domains.administrative.models.virtual_meeting_participant import VirtualMeetingParticipant
-from domains.administrative.forms import BankForm, CircularForm, DocumentsForm, BankAccountForm, TaskForm, TaskHistoryForm
+from domains.administrative.forms import BankForm, CircularForm, DocumentsForm, BankAccountForm, TaskForm, TaskHistoryForm, CashAccountForm
 from domains.administrative.forms.virtual_meeting_form import VirtualMeetingForm
 from domains.administrative.forms.virtual_meeting_topic_form import (
     VirtualMeetingTopicForm,
@@ -839,6 +839,138 @@ class ChartOfAccountAdmin(admin.ModelAdmin):
             obj.created_by = request.user
         obj.updated_by = request.user
         super().save_model(request, obj, form, change)
+
+
+@admin.register(CashAccount)
+class CashAccountAdmin(admin.ModelAdmin):
+    form = CashAccountForm
+
+    list_display = (
+        'cash_account',
+        'condominium',
+        'bank_account',
+        'chart_of_account',
+        'is_active',
+        'created_at',
+    )
+
+    list_filter = (
+        'condominium',
+        'bank_account',
+        'chart_of_account',
+        'is_active',
+    )
+
+    search_fields = (
+        'cash_account',
+        'condominium__name',
+        'bank_account__account_name',
+        'bank_account__account_number',
+        'chart_of_account__account_code',
+        'chart_of_account__account_name',
+    )
+
+    list_select_related = (
+        'condominium',
+        'bank_account',
+        'bank_account__bank',
+        'chart_of_account',
+    )
+
+    readonly_fields = (
+        'cash_account',
+        'created_by',
+        'updated_by',
+        'created_at',
+        'updated_at',
+    )
+
+    ordering = ('condominium', 'cash_account')
+
+    fieldsets = (
+        (
+            'Principal',
+            {
+                'fields': (
+                    'condominium',
+                    'bank_account',
+                    'chart_of_account',
+                    'cash_account',
+                    'is_active',
+                ),
+            },
+        ),
+        (
+            'Auditoria',
+            {
+                'fields': (
+                    'created_by',
+                    'updated_by',
+                    'created_at',
+                    'updated_at',
+                ),
+                'classes': ('collapse',),
+            },
+        ),
+    )
+
+    class Media:
+        js = (
+            'admin/js/vendor/jquery/jquery.js',
+            'admin/js/jquery.init.js',
+            'js/utils.js',
+            'js/cashaccount_admin_v3.js',
+        )
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly_fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None:
+            readonly_fields.append('condominium')
+        return readonly_fields
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.created_by = request.user
+        obj.updated_by = request.user
+        super().save_model(request, obj, form, change)
+
+    def changeform_view(
+        self, request, object_id=None, form_url='', extra_context=None,
+    ):
+        try:
+            return super().changeform_view(
+                request, object_id, form_url, extra_context,
+            )
+        except IntegrityError as exc:
+            error_text = str(exc)
+            constraint_markers = (
+                'uq_cash_account_condominium_bank_code',
+                'UNIQUE constraint failed: administrative_cashaccount',
+            )
+            if not any(marker in error_text for marker in constraint_markers):
+                raise
+            self.message_user(
+                request,
+                (
+                    'Já existe uma conta caixa com este código para a '
+                    'conta bancária selecionada.'
+                ),
+                messages.ERROR,
+            )
+            return HttpResponseRedirect(request.get_full_path())
+        except ValidationError as exc:
+            error_messages = getattr(exc, 'messages', [str(exc)])
+            if not any(
+                'Limite de 999' in message for message in error_messages
+            ):
+                raise
+            self.message_user(
+                request,
+                'Limite de 999 contas caixa por condomínio atingido.',
+                messages.ERROR,
+            )
+            return HttpResponseRedirect(request.get_full_path())
+
 
 class TaskHistoryInline(admin.TabularInline):
     model = TaskHistory
