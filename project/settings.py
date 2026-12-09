@@ -364,6 +364,7 @@ JAZZMIN_SETTINGS = {
         "administrative.Task": "fas fa-tasks",
         "administrative.VirtualMeeting": "fa-solid fa-elevator",
         "administrative.BankAccount": "fas fa-piggy-bank",
+        "administrative.CashAccount": "fa-solid fa-film",
         "financial.Agreement": "fas fa-handshake",
         "financial.PaymentSlip": "fas fa-file-invoice-dollar",
         "financial.Cash": "fas fa-cash-register",

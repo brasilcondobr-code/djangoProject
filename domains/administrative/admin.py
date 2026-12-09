@@ -3,6 +3,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models
 from django.http import HttpResponse, HttpResponseRedirect
+from django.utils.html import format_html
  
 from domains.administrative.models import Bank, Infraction, BankAccount, CashAccount
 from domains.administrative.models.circular import Circular
@@ -878,7 +879,7 @@ class CashAccountAdmin(admin.ModelAdmin):
     )
 
     readonly_fields = (
-        'cash_account',
+        'cash_account_input',
         'created_by',
         'updated_by',
         'created_at',
@@ -895,7 +896,7 @@ class CashAccountAdmin(admin.ModelAdmin):
                     'condominium',
                     'bank_account',
                     'chart_of_account',
-                    'cash_account',
+                    'cash_account_input',
                     'is_active',
                 ),
             },
@@ -921,6 +922,23 @@ class CashAccountAdmin(admin.ModelAdmin):
             'js/utils.js',
             'js/cashaccount_admin_v3.js',
         )
+
+    def cash_account_input(self, obj):
+        """Exibe o código gerado como input desabilitado.
+
+        O campo é somente leitura e gerado no servidor. Sem isso, o Admin
+        renderiza um ``<div class="readonly"></div>`` vazio no cadastro.
+        """
+
+        value = getattr(obj, 'cash_account', '') or ''
+        return format_html(
+            '<input type="text" id="id_cash_account_input" '
+            'class="form-control" value="{}" '
+            'placeholder="Gerado automaticamente pelo sistema" readonly>',
+            value,
+        )
+
+    cash_account_input.short_description = 'Conta de Caixa'
 
     def get_readonly_fields(self, request, obj=None):
         readonly_fields = list(super().get_readonly_fields(request, obj))

@@ -60,7 +60,7 @@ class TestCashAccountAdmin:
 
     def test_admin_readonly_fields(self):
         assert self.admin.readonly_fields == (
-            'cash_account',
+            'cash_account_input',
             'created_by',
             'updated_by',
             'created_at',
@@ -92,7 +92,7 @@ class TestCashAccountAdmin:
         request = self._request(admin_user)
         readonly_fields = self.admin.get_readonly_fields(request, None)
 
-        assert 'cash_account' in readonly_fields
+        assert 'cash_account_input' in readonly_fields
         assert 'condominium' not in readonly_fields
 
     def test_get_readonly_fields_on_change(
@@ -106,7 +106,7 @@ class TestCashAccountAdmin:
         request = self._request(admin_user)
         readonly_fields = self.admin.get_readonly_fields(request, account)
 
-        assert 'cash_account' in readonly_fields
+        assert 'cash_account_input' in readonly_fields
         assert 'condominium' in readonly_fields
 
     def test_save_model_sets_audit_fields_on_create(
@@ -228,6 +228,19 @@ class TestCashAccountAdmin:
         assert 'bank-accounts-by-condominium' in html
         assert 'chart-accounts-by-condominium' in html
 
+    def test_admin_add_form_renders_cash_account_input(
+        self, client, admin_user,
+    ):
+        client.force_login(admin_user)
+
+        response = client.get(
+            reverse('admin:administrative_cashaccount_add'),
+        )
+
+        html = response.content.decode()
+        assert 'placeholder="Gerado automaticamente pelo sistema"' in html
+        assert 'readonly' in html
+
     def test_admin_change_view_keeps_code_and_condominium(
         self, client, admin_user, _condo, _bank_account, _chart_account,
         _bank, _acc_type,
@@ -283,6 +296,6 @@ class TestCashAccountAdmin:
         request = self._request(admin_user)
         readonly_fields = self.admin.get_readonly_fields(request, account)
 
-        assert 'cash_account' in readonly_fields
+        assert 'cash_account_input' in readonly_fields
         account.refresh_from_db()
         assert account.cash_account == original_code
