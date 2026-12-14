@@ -41,3 +41,18 @@ class CollectionValidationError(CollectionError):
 class CollectionTransitionError(CollectionError):
     """Invalid status transition for a Collection record."""
     pass
+
+
+class AccountsPayableError(FinancialException):
+    """Base error for the AccountsPayable domain."""
+    pass
+
+
+class AccountsPayableValidationError(AccountsPayableError):
+    """Validation error for an AccountsPayable record or its operations."""
+    pass
+
+
+class AccountsPayableTransitionError(AccountsPayableError):
+    """Invalid status transition for an AccountsPayable record."""
+    pass

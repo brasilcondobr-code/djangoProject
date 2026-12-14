@@ -14,11 +14,18 @@ from django.utils import timezone
 from django.utils.formats import date_format, number_format
 from django.utils.html import format_html, format_html_join
 
-from domains.financial.exceptions import CollectionError
+from domains.financial.exceptions import (
+    AccountsPayableError,
+    CollectionError,
+)
 from domains.financial.repositories import FinancialRepository
 from domains.residents.models import Resident
 
 from .forms import (
+    AccountsPayableForm,
+    AccountsPayablePaymentForm,
+    AccountsPayablePaymentFormSet,
+    AccountsPayablePaymentInlineForm,
     CashForm,
     CollectionCreditForm,
     CollectionCreditFormSet,
@@ -29,9 +36,37 @@ from .forms import (
 from .labels import paymaster_label
 from .models import (
     Agreement, PaymentSlip, Cash, Collection, CollectionCredit, Shopping,
-    Loan, NewRelease, Payment, Apportionment, Receipt, BankTransfer
+    Loan, NewRelease, Payment, Apportionment, Receipt, BankTransfer,
+    AccountsPayable, AccountsPayablePayment,
 )
-from .services import CashService, CollectionService, NewReleaseService
+from .services import (
+    AccountsPayableService,
+    CashService,
+    CollectionService,
+    NewReleaseService,
+)
+
+
+def _attachments_links(attachments):
+    """Renderiza anexos persistidos como links para o modo somente leitura."""
+    links = [
+        attachment
+        for attachment in attachments
+        if getattr(attachment, "file", None)
+    ]
+    if not links:
+        return "-"
+    return format_html_join(
+        "",
+        '<div><a href="{}" target="_blank" rel="noopener">{}</a></div>',
+        (
+            (
+                attachment.file.url,
+                attachment.file.name.rsplit("/", 1)[-1],
+            )
+            for attachment in links
+        ),
+    )
 
 
 def _static_with_mtime(path):
@@ -707,6 +742,431 @@ class CollectionAdmin(admin.ModelAdmin):
             "</tr></thead><tbody>{}</tbody></table></div>",
             body,
         )
+
+
+class AccountsPayablePaymentInline(admin.TabularInline):
+    """Pagamentos da conta a pagar, recalculados no ``save_formset``."""
+
+    model = AccountsPayablePayment
+    form = AccountsPayablePaymentInlineForm
+    formset = AccountsPayablePaymentFormSet
+    extra = 1
+    can_delete = False
+    fields = (
+        "financialTransaction",
+        "creditDate",
+        "amountCredit",
+        "fileCredit",
+    )
+    verbose_name = "Pagamento"
+    verbose_name_plural = "Pagamento"
+
+    @admin.display(description="Arquivo do Documento")
+    def fileCredit(self, obj):
+        """Exibe os anexos do pagamento no modo somente leitura.
+
+        Em edição o formulário declara o campo ``fileCredit`` e ele tem
+        precedência; no modo de visualização o Admin torna todos os campos
+        somente leitura e este método apresenta os arquivos persistidos.
+        """
+        return _attachments_links(obj.attachments.all())
+
+    def get_fields(self, request, obj=None):
+        fields = super().get_fields(request, obj)
+        return fields
+
+    def has_add_permission(self, request, obj=None):
+        if obj is not None and not AccountsPayableService.can_settle(obj):
+            return False
+        return super().has_add_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj is not None and not AccountsPayableService.can_settle(obj):
+            return [field.name for field in self.model._meta.fields]
+        return super().get_readonly_fields(request, obj)
+
+
+@admin.register(AccountsPayable)
+class AccountsPayableAdmin(admin.ModelAdmin):
+    """Administração do módulo 12. Contas a Pagar.
+
+    A edição é permitida somente em ``A vencer`` e com a conta ativa. O
+    saldo, o total, o status e a auditoria são somente leitura. As ações em
+    lote revalidam cada item no servidor e reportam ID e motivo.
+    """
+
+    form = AccountsPayableForm
+    inlines = (AccountsPayablePaymentInline,)
+    list_display = (
+        "id",
+        "condominium",
+        "paymaster",
+        "title",
+        "recordDate",
+        "scope_display",
+        "dueDate",
+        "total_display",
+        "balance_display",
+        "status_display",
+        "is_active",
+    )
+    list_display_links = ("id",)
+    list_filter = (
+        "status",
+        ScopeMonthFilter,
+        "is_active",
+        "condominium",
+        "paymaster",
+    )
+    search_fields = (
+        "title",
+        "documentNumber",
+        "paymaster__name",
+        "paymaster__cpf_cnpj",
+        "condominium__name",
+        "condominium__cnpj",
+        "chartOfAccounts__account_code",
+        "chartOfAccounts__account_name",
+        "financialOperations__description",
+    )
+    autocomplete_fields = (
+        "condominium",
+        "paymaster",
+        "financialOperations",
+        "chartOfAccounts",
+        "cashAccount",
+    )
+    readonly_fields = (
+        "recordDate",
+        "discountAmount",
+        "fineAmount",
+        "interestAmount",
+        "chargesAmount",
+        "totalAmount",
+        "balance",
+        "status_display",
+        "errorStatus",
+        "created_by",
+        "updated_by",
+        "created_at",
+        "updated_at",
+    )
+    list_select_related = (
+        "condominium",
+        "paymaster",
+        "financialOperations",
+        "chartOfAccounts",
+        "cashAccount",
+        "created_by",
+        "updated_by",
+    )
+    list_per_page = 25
+    ordering = ("-dueDate", "-id")
+    actions = (
+        "atualizar_contas_pagar",
+        "efetuar_pagamento",
+        "excluir_contas_pagar",
+    )
+    save_on_top = True
+
+    # Jazzmin: a aba Auditoria deve ser a última, depois do inline Pagamento.
+    jazzmin_section_order = (
+        "Principal",
+        "Pagamento",
+        "Auditoria",
+    )
+
+    fieldsets = (
+        (
+            "Principal",
+            {
+                "fields": (
+                    "condominium",
+                    "paymaster",
+                    "financialOperations",
+                    "title",
+                    "recordDate",
+                    "dueDate",
+                    "scope",
+                    "documentNumber",
+                    "originalValue",
+                    "discountPercent",
+                    "discountAmount",
+                    "penaltyPercent",
+                    "fineAmount",
+                    "feesPercent",
+                    "interestAmount",
+                    "chargesPercent",
+                    "chargesAmount",
+                    "totalAmount",
+                    "balance",
+                    "file",
+                    "chartOfAccounts",
+                    "cashAccount",
+                ),
+            },
+        ),
+        (
+            "Auditoria",
+            {
+                "fields": (
+                    "is_active",
+                    "status_display",
+                    "errorStatus",
+                    "created_by",
+                    "updated_by",
+                    "created_at",
+                    "updated_at",
+                ),
+            },
+        ),
+    )
+
+    @property
+    def media(self):
+        extra = "" if settings.DEBUG else ".min"
+        return super().media + forms.Media(
+            js=(
+                f"admin/js/vendor/jquery/jquery{extra}.js",
+                f"admin/js/vendor/select2/select2.full{extra}.js",
+                "js/jquery.mask.min.js",
+                "admin/js/jquery.init.js",
+                _static_with_mtime("js/accounts_payable_admin.js"),
+            ),
+        )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related(
+            "condominium",
+            "paymaster",
+            "financialOperations",
+            "chartOfAccounts",
+            "cashAccount",
+            "created_by",
+            "updated_by",
+        )
+
+    def has_change_permission(self, request, obj=None):
+        if obj is not None and not AccountsPayableService.can_edit(obj):
+            return False
+        return super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        if obj is not None:
+            if not AccountsPayableService.can_delete(obj):
+                return False
+            if obj.payments.exists():
+                return False
+        return super().has_delete_permission(request, obj)
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
+    def save_model(self, request, obj, form, change):
+        AccountsPayableService.save_instance(
+            obj,
+            user=request.user,
+            is_new=not change,
+        )
+        form.persist_attachments(obj, request.user)
+
+    def delete_model(self, request, obj):
+        AccountsPayableService.delete_instance(obj, user=request.user)
+
+    def delete_queryset(self, request, queryset):
+        for obj in queryset:
+            if not AccountsPayableService.can_delete(obj):
+                raise PermissionDenied(
+                    "Não é permitido excluir contas a pagar que não estejam "
+                    "em 'A vencer'."
+                )
+            if obj.payments.exists():
+                raise PermissionDenied(
+                    "Não é permitido excluir contas a pagar com pagamentos "
+                    "vinculados."
+                )
+        super().delete_queryset(request, queryset)
+
+    def save_formset(self, request, form, formset, change):
+        new_forms = [
+            inline_form
+            for inline_form in formset.forms
+            if inline_form.cleaned_data and not inline_form.instance.pk
+        ]
+        instances = formset.save(commit=False)
+        for instance in formset.deleted_objects:
+            instance.delete()
+        for instance in instances:
+            if isinstance(instance, AccountsPayablePayment):
+                if instance.pk is None:
+                    instance.created_by = request.user
+                instance.updated_by = request.user
+            instance.save()
+        formset.save_m2m()
+
+        for inline_form in new_forms:
+            inline_form.persist_attachments(
+                inline_form.instance,
+                request.user,
+            )
+
+        if form.instance.pk:
+            AccountsPayableService.recalculate(
+                form.instance,
+                user=request.user,
+            )
+
+    @admin.action(
+        description="Atualizar Contas a Pagar",
+        permissions=("change",),
+    )
+    def atualizar_contas_pagar(self, request, queryset):
+        results = AccountsPayableService.update_accounts_payable(
+            list(queryset.values_list("pk", flat=True)),
+            user=request.user,
+        )
+        self._report_results(request, results, "atualizada(s)")
+
+    @admin.action(
+        description="Excluir contas a pagar selecionadas",
+        permissions=("delete",),
+    )
+    def excluir_contas_pagar(self, request, queryset):
+        results = AccountsPayableService.delete_many(
+            list(queryset.values_list("pk", flat=True)),
+            user=request.user,
+        )
+        self._report_results(request, results, "excluída(s)")
+
+    @admin.action(
+        description="Efetuar Pagamento",
+        permissions=("change",),
+    )
+    def efetuar_pagamento(self, request, queryset):
+        selected_ids = request.POST.getlist("_selected_action") or [
+            str(pk) for pk in queryset.values_list("pk", flat=True)
+        ]
+        accounts_payables = AccountsPayable.objects.filter(
+            pk__in=selected_ids
+        ).select_related(
+            "condominium",
+            "paymaster",
+        ).order_by("id")
+
+        if "apply" in request.POST:
+            form = AccountsPayablePaymentForm(
+                request.POST,
+                request.FILES,
+                accounts_payables=accounts_payables,
+            )
+            if form.is_valid():
+                data = form.cleaned_data
+                try:
+                    AccountsPayableService.register_payment(
+                        data["accountsPayable"],
+                        data["financialTransaction"],
+                        data["creditDate"],
+                        data["amountCredit"],
+                        files=data["fileCredit"],
+                        user=request.user,
+                    )
+                except AccountsPayableError as exc:
+                    self.message_user(
+                        request,
+                        str(exc),
+                        messages.ERROR,
+                    )
+                else:
+                    self.message_user(
+                        request,
+                        "Pagamento registrado para a conta a pagar "
+                        f"#{data['accountsPayable'].pk}.",
+                        messages.SUCCESS,
+                    )
+                    return redirect(
+                        "admin:financial_accountspayable_changelist"
+                    )
+        else:
+            form = AccountsPayablePaymentForm(
+                accounts_payables=accounts_payables,
+                initial={"creditDate": timezone.localdate()},
+            )
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": "Efetuar pagamento",
+            "form": form,
+            "selected_ids": selected_ids,
+            "opts": self.model._meta,
+            "action": "efetuar_pagamento",
+        }
+        return TemplateResponse(
+            request,
+            "admin/financial/accounts_payable_payment.html",
+            context,
+        )
+
+    def _report_results(self, request, results, success_label):
+        successes = [
+            result["id"] for result in results if result["success"]
+        ]
+        failures = [
+            result for result in results if not result["success"]
+        ]
+
+        if successes:
+            ids = ", ".join(str(pk) for pk in successes)
+            self.message_user(
+                request,
+                f"{len(successes)} registro(s) {success_label}: "
+                f"IDs {ids}.",
+                messages.SUCCESS,
+            )
+
+        for failure in failures:
+            self.message_user(
+                request,
+                f"ID {failure['id']}: {failure['reason']}",
+                messages.WARNING,
+            )
+
+    @admin.display(description="Competência", ordering="scope")
+    def scope_display(self, obj):
+        if not obj.scope:
+            return "-"
+        return date_format(obj.scope, "F/Y").capitalize()
+
+    @admin.display(description="Valor total", ordering="totalAmount")
+    def total_display(self, obj):
+        if obj.totalAmount is None:
+            return "-"
+        return number_format(obj.totalAmount, 2, force_grouping=True)
+
+    @admin.display(description="Saldo", ordering="balance")
+    def balance_display(self, obj):
+        return number_format(obj.balance, 2, force_grouping=True)
+
+    @admin.display(description="Status", ordering="status")
+    def status_display(self, obj=None):
+        if obj is None:
+            return AccountsPayable.Status.TO_BE_WON.label
+        return obj.get_status_display()
+
+    @admin.display(description="Anexos")
+    def file(self, obj):
+        """Exibe os anexos da conta a pagar no modo somente leitura.
+
+        Em edição o formulário declara o campo ``file`` (upload múltiplo) e
+        ele tem precedência; no modo de visualização o Admin torna todos os
+        campos somente leitura e este método apresenta os arquivos
+        persistidos.
+        """
+        return _attachments_links(obj.attachments.all())
 
 
 @admin.register(NewRelease)

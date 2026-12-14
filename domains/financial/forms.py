@@ -3,31 +3,118 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from django import forms
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
 from django.urls import reverse_lazy
 from django.utils import timezone
 from django.utils.formats import number_format
+from django.utils.html import format_html, format_html_join
 
 from domains.administrative.models import CashAccount, ChartOfAccount
 from domains.financial.exceptions import (
+    AccountsPayableValidationError,
     CashValidationError,
     CollectionValidationError,
     NewReleaseValidationError,
 )
 from domains.financial.labels import paymaster_label
 from domains.financial.models import (
+    AccountsPayable,
+    AccountsPayableAttachment,
+    AccountsPayablePayment,
+    AccountsPayablePaymentAttachment,
     Cash,
     Collection,
     CollectionCredit,
     NewRelease,
 )
 from domains.financial.repositories import FinancialRepository
+from domains.financial.services.accounts_payable_service import (
+    AccountsPayableService,
+)
 from domains.financial.services.cash_service import CashService
 from domains.financial.services.collection_service import CollectionService
 from domains.financial.services.newrelease_service import NewReleaseService
+from domains.financial.validators import (
+    ALLOWED_ACCOUNTS_PAYABLE_FILE_EXTENSIONS,
+    validate_accounts_payable_file_extension,
+)
 from domains.parameters.models import FinancialTransaction
 from domains.parameters.models.fund_financial import FundFinancial
 from domains.residents.models import Resident
+
+
+ACCOUNTS_PAYABLE_FILE_ACCEPT = ",".join(
+    sorted(ALLOWED_ACCOUNTS_PAYABLE_FILE_EXTENSIONS)
+)
+ACCOUNTS_PAYABLE_FILE_HELP = (
+    "Formatos aceitos: .doc, .docx, .pdf, .odt, .txt e .rtf. "
+    "É possível selecionar mais de um arquivo."
+)
+
+
+class MultipleFileInput(forms.ClearableFileInput):
+    """Input de arquivo que permite selecionar vários arquivos."""
+
+    allow_multiple_selected = True
+
+
+class MultipleFileField(forms.FileField):
+    """Campo de formulário que valida e devolve uma lista de arquivos."""
+
+    def __init__(self, *args, **kwargs):
+        attrs = kwargs.pop("attrs", None) or {}
+        attrs.setdefault("multiple", "multiple")
+        attrs.setdefault("accept", ACCOUNTS_PAYABLE_FILE_ACCEPT)
+        kwargs.setdefault("widget", MultipleFileInput(attrs=attrs))
+        super().__init__(*args, **kwargs)
+
+    def clean(self, data, initial=None):
+        if data in self.empty_values:
+            if self.required:
+                raise DjangoValidationError(
+                    self.error_messages["required"],
+                    code="required",
+                )
+            return []
+
+        files = data if isinstance(data, (list, tuple)) else [data]
+        return [super().clean(file, initial) for file in files]
+
+
+def validate_accounts_payable_files(files):
+    """Valida a extensão de cada arquivo enviado."""
+    errors = []
+    for file in files:
+        try:
+            validate_accounts_payable_file_extension(file)
+        except DjangoValidationError as exc:
+            errors.extend(exc.messages)
+    if errors:
+        raise forms.ValidationError(errors)
+
+
+def attachments_help_text(attachments, label="Anexos"):
+    """Monta a lista de anexos já persistidos para exibir no formulário."""
+    attachments = list(attachments)
+    if not attachments:
+        return ACCOUNTS_PAYABLE_FILE_HELP
+
+    links = format_html_join(
+        "",
+        '<li><a href="{}" target="_blank" rel="noopener">{}</a></li>',
+        (
+            (attachment.file.url, attachment.file.name.rsplit("/", 1)[-1])
+            for attachment in attachments
+        ),
+    )
+    return format_html(
+        '{}<div class="mt-1"><strong>{} já anexados:</strong>'
+        "<ul class=\"mb-0\">{}</ul></div>",
+        ACCOUNTS_PAYABLE_FILE_HELP,
+        label,
+        links,
+    )
 
 
 class ISODateInput(forms.DateInput):
@@ -1074,4 +1161,776 @@ class CollectionCreditFormSet(forms.BaseInlineFormSet):
             raise forms.ValidationError(
                 "A soma dos créditos excede o saldo disponível de "
                 f"R$ {max(available, CollectionService.ZERO):.2f}."
+            )
+
+
+class AccountsPayableForm(forms.ModelForm):
+    """Formulário do módulo 12. Contas a Pagar."""
+
+    scope = forms.CharField(
+        label="Competência",
+        max_length=7,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control mask-scope",
+                "placeholder": "MM-AAAA",
+                "inputmode": "numeric",
+                "autocomplete": "off",
+            }
+        ),
+        help_text="Informe o mês e o ano no formato MM-AAAA.",
+    )
+
+    originalValue = forms.CharField(
+        label="Valor original",
+        required=False,
+        max_length=20,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control mask-currency",
+                "placeholder": "0,00",
+                "inputmode": "decimal",
+                "autocomplete": "off",
+            }
+        ),
+        help_text="Informe o valor sem o símbolo R$.",
+    )
+
+    discountPercent = forms.CharField(
+        label="% Desconto",
+        required=False,
+        max_length=6,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control mask-percent",
+                "placeholder": "0,00",
+                "inputmode": "decimal",
+                "autocomplete": "off",
+            }
+        ),
+        help_text="Percentual entre 0 e 100.",
+    )
+
+    penaltyPercent = forms.CharField(
+        label="% Multa",
+        required=False,
+        max_length=8,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control mask-percent",
+                "placeholder": "0,00",
+                "inputmode": "decimal",
+                "autocomplete": "off",
+            }
+        ),
+        help_text="Percentual entre 0 e 100.",
+    )
+
+    feesPercent = forms.CharField(
+        label="% Juros",
+        required=False,
+        max_length=8,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control mask-percent",
+                "placeholder": "0,00",
+                "inputmode": "decimal",
+                "autocomplete": "off",
+            }
+        ),
+        help_text="Percentual entre 0 e 100.",
+    )
+
+    chargesPercent = forms.CharField(
+        label="% Encargos",
+        required=False,
+        max_length=8,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control mask-percent",
+                "placeholder": "0,00",
+                "inputmode": "decimal",
+                "autocomplete": "off",
+            }
+        ),
+        help_text="Percentual entre 0 e 100.",
+    )
+
+    file = MultipleFileField(
+        label="Anexos",
+        required=False,
+        help_text=ACCOUNTS_PAYABLE_FILE_HELP,
+    )
+
+    class Meta:
+        model = AccountsPayable
+        fields = (
+            "condominium",
+            "paymaster",
+            "financialOperations",
+            "title",
+            "dueDate",
+            "scope",
+            "documentNumber",
+            "originalValue",
+            "discountPercent",
+            "penaltyPercent",
+            "feesPercent",
+            "chargesPercent",
+            "chartOfAccounts",
+            "cashAccount",
+            "is_active",
+            "file",
+        )
+        widgets = {
+            "condominium": forms.Select(attrs={"class": "form-control"}),
+            "paymaster": forms.Select(attrs={"class": "form-control"}),
+            "financialOperations": forms.Select(
+                attrs={"class": "form-control"}
+            ),
+            "title": forms.TextInput(
+                attrs={
+                    "class": "form-control",
+                    "maxlength": "255",
+                    "placeholder": "Ex.: Energia elétrica",
+                }
+            ),
+            "dueDate": ISODateInput(attrs={"class": "form-control"}),
+            "documentNumber": forms.TextInput(
+                attrs={
+                    "class": "form-control",
+                    "maxlength": "50",
+                    "placeholder": "Ex.: NF 1234",
+                }
+            ),
+            "chartOfAccounts": forms.Select(
+                attrs={"class": "form-control"}
+            ),
+            "cashAccount": forms.Select(attrs={"class": "form-control"}),
+            "is_active": forms.CheckboxInput(
+                attrs={"class": "form-check-input"}
+            ),
+        }
+        labels = {
+            "condominium": "Condomínio",
+            "paymaster": "Entidade pagadora",
+            "financialOperations": "Operação financeira",
+            "title": "Título",
+            "dueDate": "Data de vencimento",
+            "scope": "Competência",
+            "documentNumber": "Número do documento",
+            "chartOfAccounts": "Plano de contas",
+            "cashAccount": "Conta de caixa",
+            "is_active": "Ativo",
+        }
+        help_texts = {
+            "condominium": "Selecione o condomínio da conta a pagar.",
+            "paymaster": "Selecione a entidade responsável pelo pagamento.",
+            "financialOperations": (
+                "Selecione a operação financeira da conta a pagar."
+            ),
+            "dueDate": "Informe a data de vencimento da conta.",
+            "documentNumber": "Informe o número do documento, se houver.",
+            "chartOfAccounts": (
+                "Selecione o plano de contas do condomínio."
+            ),
+            "cashAccount": (
+                "Selecione a conta caixa do condomínio, se aplicável."
+            ),
+            "is_active": "Indica se a conta a pagar está ativa.",
+        }
+        error_messages = {
+            "condominium": {
+                "required": "Selecione o condomínio.",
+                "invalid_choice": "Selecione um condomínio válido.",
+            },
+            "paymaster": {
+                "required": "Selecione a entidade pagadora.",
+                "invalid_choice": "Selecione uma entidade pagadora válida.",
+            },
+            "financialOperations": {
+                "required": "Selecione a operação financeira.",
+                "invalid_choice": "Selecione uma operação financeira válida.",
+            },
+            "title": {
+                "required": "Informe o título.",
+                "max_length": "O título deve ter no máximo 255 caracteres.",
+            },
+            "dueDate": {
+                "required": "Informe a data de vencimento.",
+                "invalid": "Informe uma data válida.",
+            },
+            "chartOfAccounts": {
+                "required": "Selecione o plano de contas.",
+                "invalid_choice": "Selecione um plano de contas válido.",
+            },
+            "documentNumber": {
+                "max_length": (
+                    "O número do documento deve ter no máximo 50 "
+                    "caracteres."
+                ),
+            },
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        today = timezone.localdate()
+        if (
+            self.instance
+            and not self.instance.pk
+            and not self.instance.recordDate
+        ):
+            # Exibe a data atual no formulário de inclusão. O valor
+            # definitivo continua sendo gravado pelo servidor no save.
+            self.instance.recordDate = today
+
+        if self.instance and self.instance.pk:
+            self.fields["file"].help_text = attachments_help_text(
+                self.instance.attachments.all()
+            )
+            if not AccountsPayableService.can_edit(self.instance):
+                self.fields["file"].disabled = True
+
+        if self.is_bound:
+            return
+
+        if self.instance and self.instance.pk:
+            if self.instance.scope:
+                self.initial["scope"] = self.instance.scope.strftime("%m-%Y")
+            for field in (
+                "originalValue",
+                "discountPercent",
+                "penaltyPercent",
+                "feesPercent",
+                "chargesPercent",
+            ):
+                value = getattr(self.instance, field, None)
+                if value is not None:
+                    self.initial[field] = number_format(
+                        value, 2, force_grouping=True
+                    )
+        else:
+            self.initial["scope"] = today.strftime("%m-%Y")
+            if not self.initial.get("dueDate"):
+                self.initial["dueDate"] = today
+
+    def clean_scope(self):
+        raw = (self.cleaned_data.get("scope") or "").strip()
+        if not re.fullmatch(r"\d{2}-\d{4}", raw):
+            raise forms.ValidationError(
+                "Informe a competência no formato MM-AAAA."
+            )
+        try:
+            parsed = datetime.strptime(raw, "%m-%Y").date()
+        except ValueError as exc:
+            raise forms.ValidationError(
+                "Informe uma competência válida no formato MM-AAAA."
+            ) from exc
+        return parsed.replace(day=1)
+
+    def clean_title(self):
+        return (self.cleaned_data.get("title") or "").strip()
+
+    def clean_documentNumber(self):
+        return (self.cleaned_data.get("documentNumber") or "").strip()
+
+    def clean_file(self):
+        files = self.cleaned_data.get("file") or []
+        validate_accounts_payable_files(files)
+        return files
+
+    def _clean_money(self, field, label):
+        try:
+            return AccountsPayableService.parse_money(
+                self.cleaned_data.get(field),
+                label=label,
+            )
+        except AccountsPayableValidationError as exc:
+            raise forms.ValidationError(str(exc))
+
+    def _clean_percent(self, field, label):
+        try:
+            return AccountsPayableService.parse_percent(
+                self.cleaned_data.get(field),
+                label=label,
+            )
+        except AccountsPayableValidationError as exc:
+            raise forms.ValidationError(str(exc))
+
+    def clean_originalValue(self):
+        return self._clean_money("originalValue", "valor original")
+
+    def clean_discountPercent(self):
+        return self._clean_percent("discountPercent", "% desconto")
+
+    def clean_penaltyPercent(self):
+        return self._clean_percent("penaltyPercent", "% multa")
+
+    def clean_feesPercent(self):
+        return self._clean_percent("feesPercent", "% juros")
+
+    def clean_chargesPercent(self):
+        return self._clean_percent("chargesPercent", "% encargos")
+
+    def clean(self):
+        cleaned_data = super().clean()
+        condominium = cleaned_data.get("condominium")
+        paymaster = cleaned_data.get("paymaster")
+        title = cleaned_data.get("title")
+        scope = cleaned_data.get("scope")
+        due_date = cleaned_data.get("dueDate")
+        chart_of_accounts = cleaned_data.get("chartOfAccounts")
+        cash_account = cleaned_data.get("cashAccount")
+
+        if (
+            condominium
+            and chart_of_accounts
+            and chart_of_accounts.condominium_id != condominium.pk
+        ):
+            self.add_error(
+                "chartOfAccounts",
+                "O plano de contas deve pertencer ao condomínio "
+                "selecionado.",
+            )
+
+        if (
+            condominium
+            and cash_account
+            and cash_account.condominium_id != condominium.pk
+        ):
+            self.add_error(
+                "cashAccount",
+                "A conta de caixa deve pertencer ao condomínio "
+                "selecionado.",
+            )
+
+        if cash_account and not cash_account.is_active:
+            self.add_error(
+                "cashAccount",
+                "Selecione uma conta de caixa ativa.",
+            )
+
+        if paymaster and not paymaster.is_active:
+            self.add_error(
+                "paymaster",
+                "Selecione uma entidade pagadora ativa.",
+            )
+
+        files = cleaned_data.get("file") or []
+        has_existing_attachments = bool(
+            self.instance
+            and self.instance.pk
+            and self.instance.attachments.exists()
+        )
+        if not files and not has_existing_attachments:
+            self.add_error(
+                "file",
+                "Anexe ao menos um arquivo.",
+            )
+
+        record_date = (
+            self.instance.recordDate
+            if self.instance and self.instance.pk
+            else timezone.localdate()
+        )
+
+        if condominium and paymaster and title and scope and due_date:
+            duplicates = AccountsPayable.objects.filter(
+                condominium=condominium,
+                paymaster=paymaster,
+                title=title,
+                recordDate=record_date,
+                dueDate=due_date,
+                scope=scope,
+            )
+            if self.instance and self.instance.pk:
+                duplicates = duplicates.exclude(pk=self.instance.pk)
+            if duplicates.exists():
+                self.add_error(
+                    None,
+                    "Já existe uma conta a pagar com este condomínio, "
+                    "entidade pagadora, título, data de registro, "
+                    "vencimento e competência.",
+                )
+
+        self._refresh_calculated_values(cleaned_data)
+
+        return cleaned_data
+
+    def _refresh_calculated_values(self, cleaned_data):
+        """Mantém total e saldo coerentes na apresentação do formulário.
+
+        O valor definitivo é recalculado pelo ``AccountsPayableService`` no
+        momento da gravação; aqui apenas evitamos que a tela reexibida após
+        um erro mostre total e saldo divergentes.
+        """
+        original = cleaned_data.get("originalValue")
+        if original is None:
+            return
+
+        value_fields = (
+            "originalValue",
+            "discountPercent",
+            "penaltyPercent",
+            "feesPercent",
+            "chargesPercent",
+        )
+        if any(field in self.errors for field in value_fields):
+            return
+
+        amounts = AccountsPayableService.calculate_amounts(
+            original,
+            discount_percent=cleaned_data.get("discountPercent"),
+            penalty_percent=cleaned_data.get("penaltyPercent"),
+            fees_percent=cleaned_data.get("feesPercent"),
+            charges_percent=cleaned_data.get("chargesPercent"),
+        )
+
+        for field, value in amounts.items():
+            setattr(self.instance, field, value)
+
+        paid = (
+            AccountsPayableService.paid_total(self.instance.pk)
+            if self.instance.pk
+            else AccountsPayableService.ZERO
+        )
+        self.instance.balance = AccountsPayableService.calculate_balance(
+            amounts["totalAmount"],
+            paid,
+        )
+
+    def persist_attachments(self, accounts_payable, user=None):
+        """Persiste os arquivos enviados no campo ``file``."""
+        for uploaded in self.cleaned_data.get("file") or []:
+            AccountsPayableAttachment.objects.create(
+                accountsPayable=accounts_payable,
+                file=uploaded,
+                created_by=user,
+            )
+
+    def save(self, commit=True):
+        instance = super().save(commit=commit)
+        if commit:
+            self.persist_attachments(instance)
+        return instance
+
+
+class AccountsPayablePaymentForm(forms.Form):
+    """Formulário da ação Pagamento (página intermediária)."""
+
+    accountsPayable = forms.ModelChoiceField(
+        label="Conta a pagar",
+        queryset=AccountsPayable.objects.none(),
+        widget=forms.Select(attrs={"class": "form-control"}),
+    )
+    financialTransaction = forms.ModelChoiceField(
+        label="Operação financeira",
+        queryset=FinancialTransaction.objects.filter(is_active=True),
+        widget=forms.Select(attrs={"class": "form-control"}),
+    )
+    creditDate = forms.DateField(
+        label="Data do pagamento",
+        widget=ISODateInput(attrs={"class": "form-control"}),
+    )
+    amountCredit = forms.CharField(
+        label="Valor do pagamento",
+        max_length=20,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control mask-currency",
+                "placeholder": "0,00",
+                "inputmode": "decimal",
+                "autocomplete": "off",
+            }
+        ),
+    )
+    fileCredit = MultipleFileField(
+        label="Arquivo do Documento",
+        required=True,
+        help_text=ACCOUNTS_PAYABLE_FILE_HELP,
+    )
+
+    def __init__(self, *args, accounts_payables=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if accounts_payables is not None:
+            self.fields[
+                "accountsPayable"
+            ].queryset = accounts_payables
+        if not self.is_bound and not self.initial.get("creditDate"):
+            self.initial["creditDate"] = timezone.localdate()
+
+    def clean_amountCredit(self):
+        try:
+            return AccountsPayableService.parse_money(
+                self.cleaned_data.get("amountCredit"),
+                label="valor do pagamento",
+                required=True,
+            )
+        except AccountsPayableValidationError as exc:
+            raise forms.ValidationError(str(exc))
+
+    def clean_fileCredit(self):
+        files = self.cleaned_data.get("fileCredit") or []
+        validate_accounts_payable_files(files)
+        return files
+
+    def clean(self):
+        cleaned_data = super().clean()
+        accounts_payable = cleaned_data.get("accountsPayable")
+        amount = cleaned_data.get("amountCredit")
+
+        if accounts_payable is not None and amount is not None:
+            available = AccountsPayableService.available_balance(
+                accounts_payable
+            )
+            if amount > available:
+                self.add_error(
+                    "amountCredit",
+                    "O valor do pagamento excede o saldo disponível de "
+                    f"R$ {available:.2f}.",
+                )
+
+        return cleaned_data
+
+
+class AccountsPayablePaymentInlineForm(forms.ModelForm):
+    """Formulário do inline de pagamentos da conta a pagar."""
+
+    amountCredit = forms.CharField(
+        label="Valor do pagamento",
+        required=False,
+        max_length=20,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control mask-currency",
+                "placeholder": "0,00",
+                "inputmode": "decimal",
+                "autocomplete": "off",
+            }
+        ),
+    )
+    fileCredit = MultipleFileField(
+        label="Arquivo do Documento",
+        required=False,
+        help_text=ACCOUNTS_PAYABLE_FILE_HELP,
+    )
+
+    class Meta:
+        model = AccountsPayablePayment
+        fields = ("financialTransaction", "creditDate", "amountCredit", "fileCredit")
+        widgets = {
+            "financialTransaction": forms.Select(
+                attrs={"class": "form-control"}
+            ),
+            "creditDate": ISODateInput(attrs={"class": "form-control"}),
+        }
+        labels = {
+            "financialTransaction": "Operação financeira",
+            "creditDate": "Data do pagamento",
+            "amountCredit": "Valor do pagamento",
+            "fileCredit": "Arquivo do Documento",
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        transactions = FinancialTransaction.objects.filter(is_active=True)
+        if (
+            self.instance
+            and self.instance.pk
+            and self.instance.financialTransaction_id
+        ):
+            transactions = FinancialTransaction.objects.filter(
+                Q(is_active=True)
+                | Q(pk=self.instance.financialTransaction_id)
+            )
+        # A tela pode ser renderizada em modo somente leitura, quando o Admin
+        # remove campos do formulário via ``readonly_fields``. Por isso os
+        # acessos abaixo precisam ser tolerantes a campos ausentes.
+        if "financialTransaction" in self.fields:
+            self.fields["financialTransaction"].queryset = transactions
+            # Os campos só são exigidos quando a linha é preenchida.
+            self.fields["financialTransaction"].required = False
+
+        if self.instance and self.instance.pk:
+            # Pagamentos são históricos: nunca são alterados pela tela.
+            self.fields["fileCredit"].help_text = attachments_help_text(
+                self.instance.attachments.all(),
+                label="Arquivos",
+            )
+            for field in self.fields.values():
+                field.disabled = True
+            return
+
+        if not self.is_bound:
+            if not self.initial.get("creditDate"):
+                self.initial["creditDate"] = timezone.localdate()
+            if (
+                self.instance
+                and self.instance.amountCredit is not None
+            ):
+                self.initial["amountCredit"] = number_format(
+                    self.instance.amountCredit,
+                    2,
+                    force_grouping=True,
+                )
+
+    def has_changed(self):
+        """Considera vazia a linha sem operação e sem valor.
+
+        A data do pagamento já vem preenchida com a data atual, então uma
+        linha intocada não pode ser tratada como preenchida apenas por
+        causa dela.
+        """
+        if self.instance and self.instance.pk:
+            return False
+        if not super().has_changed():
+            return False
+
+        files = getattr(self, "files", None)
+        uploaded = (
+            files.get(self.add_prefix("fileCredit")) if files else None
+        )
+        if isinstance(uploaded, (list, tuple)):
+            has_file = any(uploaded)
+        else:
+            has_file = bool(uploaded)
+
+        return bool(
+            self.data.get(self.add_prefix("financialTransaction"))
+            or self.data.get(self.add_prefix("amountCredit"))
+            or has_file
+        )
+
+    def clean_amountCredit(self):
+        try:
+            return AccountsPayableService.parse_money(
+                self.cleaned_data.get("amountCredit"),
+                label="valor do pagamento",
+                required=False,
+            )
+        except AccountsPayableValidationError as exc:
+            raise forms.ValidationError(str(exc))
+
+    def clean_fileCredit(self):
+        files = self.cleaned_data.get("fileCredit") or []
+        validate_accounts_payable_files(files)
+        return files
+
+    def clean(self):
+        cleaned_data = super().clean()
+
+        if self.instance and self.instance.pk:
+            return cleaned_data
+
+        operation = cleaned_data.get("financialTransaction")
+        amount = cleaned_data.get("amountCredit")
+        credit_date = cleaned_data.get("creditDate")
+        files = cleaned_data.get("fileCredit") or []
+
+        if operation is None and amount is None and not files:
+            # Linha não preenchida: o pagamento será registrado pela ação
+            # "Efetuar Pagamento" ou por uma nova linha.
+            return cleaned_data
+
+        if operation is None and "financialTransaction" not in self.errors:
+            self.add_error(
+                "financialTransaction",
+                "Selecione a operação financeira do pagamento.",
+            )
+        if amount is None and "amountCredit" not in self.errors:
+            self.add_error(
+                "amountCredit",
+                "Informe o valor do pagamento.",
+            )
+        if credit_date is None and "creditDate" not in self.errors:
+            self.add_error(
+                "creditDate",
+                "Informe a data do pagamento.",
+            )
+        if not files and "fileCredit" not in self.errors:
+            self.add_error(
+                "fileCredit",
+                "Anexe ao menos um arquivo do documento.",
+            )
+
+        return cleaned_data
+
+    def persist_attachments(self, payment, user=None):
+        """Persiste os arquivos enviados no campo ``fileCredit``."""
+        for uploaded in self.cleaned_data.get("fileCredit") or []:
+            AccountsPayablePaymentAttachment.objects.create(
+                accountsPayablePayment=payment,
+                file=uploaded,
+                created_by=user,
+            )
+
+
+class AccountsPayablePaymentFormSet(forms.BaseInlineFormSet):
+    """Valida a soma dos pagamentos contra o saldo antes de persistir."""
+
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+
+        accounts_payable = self.instance
+        if not accounts_payable:
+            return
+
+        total_payments = AccountsPayableService.ZERO
+        for form in self.forms:
+            if not form.cleaned_data:
+                continue
+            if form.cleaned_data.get("DELETE"):
+                continue
+            if form.instance.pk:
+                continue
+            amount = form.cleaned_data.get("amountCredit")
+            if amount:
+                total_payments += amount
+
+        if total_payments <= 0:
+            return
+
+        total_amount = accounts_payable.totalAmount
+        if accounts_payable.originalValue is not None:
+            # O formulário principal pode ter alterado os valores; nesse
+            # caso o total em memória ainda é o persistido. Recalcula para
+            # validar os pagamentos contra o total efetivamente submetido.
+            try:
+                amounts = AccountsPayableService.calculate_amounts(
+                    AccountsPayableService.parse_money(
+                        accounts_payable.originalValue,
+                        label="valor original",
+                    ),
+                    discount_percent=accounts_payable.discountPercent,
+                    penalty_percent=accounts_payable.penaltyPercent,
+                    fees_percent=accounts_payable.feesPercent,
+                    charges_percent=accounts_payable.chargesPercent,
+                )
+            except AccountsPayableValidationError:
+                return
+            total_amount = amounts["totalAmount"]
+        else:
+            total_amount = None
+
+        if total_amount is None:
+            raise forms.ValidationError(
+                "A conta a pagar não possui valor total para receber "
+                "pagamentos."
+            )
+
+        payments_total = Decimal(
+            FinancialRepository.get_accounts_payable_payments_total(
+                accounts_payable.pk
+            )
+            or 0
+        ) if accounts_payable.pk else AccountsPayableService.ZERO
+        available = Decimal(total_amount) - payments_total
+
+        if total_payments > available:
+            raise forms.ValidationError(
+                "A soma dos pagamentos excede o saldo disponível de "
+                f"R$ {max(available, AccountsPayableService.ZERO):.2f}."
             )

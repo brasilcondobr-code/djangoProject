@@ -4,6 +4,10 @@ from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
+from domains.financial.validators import (
+    validate_accounts_payable_file_extension,
+)
+
 class Agreement(models.Model):
     class Meta:
         app_label = 'financial'
@@ -666,3 +670,397 @@ class BankTransfer(models.Model):
 
     def __str__(self):
         return "11. Remessa Bancária"
+
+
+class AccountsPayable(models.Model):
+    """12. Contas a Pagar.
+
+    O status, a data de registro, o saldo e os valores calculados são
+    controlados exclusivamente pelo servidor (``AccountsPayableService``).
+    """
+
+    class Status(models.TextChoices):
+        TO_BE_WON = "to_be_won", "A vencer"
+        EXPIRED = "expired", "Vencido"
+        PAID = "paid", "Pago"
+        PARTIAL = "partial", "Parcial"
+
+    class Meta:
+        app_label = 'financial'
+        verbose_name = "12. Conta a Pagar"
+        verbose_name_plural = "12. Contas a Pagar"
+        ordering = ["-dueDate", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=[
+                    "condominium",
+                    "paymaster",
+                    "title",
+                    "recordDate",
+                    "dueDate",
+                    "scope",
+                ],
+                name="uq_accountspayable_condo_paymaster_title_dates",
+                violation_error_message=(
+                    "Já existe uma conta a pagar com este condomínio, "
+                    "entidade pagadora, título, data de registro, vencimento "
+                    "e competência."
+                ),
+            ),
+        ]
+
+    PERCENT_VALIDATORS = [
+        MinValueValidator(Decimal("0.00")),
+        MaxValueValidator(Decimal("100.00")),
+    ]
+
+    condominium = models.ForeignKey(
+        "condominium.Condominium",
+        on_delete=models.PROTECT,
+        related_name="accounts_payables",
+        verbose_name="Condomínio",
+        help_text="Condomínio ao qual a conta a pagar pertence.",
+    )
+    paymaster = models.ForeignKey(
+        "personalities.Entity",
+        on_delete=models.PROTECT,
+        related_name="accounts_payables_as_paymaster",
+        verbose_name="Entidade pagadora",
+        help_text="Entidade responsável pelo pagamento.",
+    )
+    financialOperations = models.ForeignKey(
+        "parameters.FinancialTransaction",
+        on_delete=models.PROTECT,
+        related_name="accounts_payables",
+        verbose_name="Operação financeira",
+        help_text="Operação financeira da conta a pagar.",
+    )
+    title = models.CharField(
+        max_length=255,
+        verbose_name="Título",
+    )
+    recordDate = models.DateField(
+        verbose_name="Data de registro",
+        help_text="Preenchida automaticamente com a data atual na inclusão.",
+    )
+    dueDate = models.DateField(
+        verbose_name="Data de vencimento",
+    )
+    scope = models.DateField(
+        verbose_name="Competência",
+        help_text="Competência normalizada para o primeiro dia do mês.",
+    )
+    documentNumber = models.CharField(
+        max_length=50,
+        blank=True,
+        verbose_name="Número do documento",
+    )
+    originalValue = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        verbose_name="Valor original",
+    )
+    discountPercent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=PERCENT_VALIDATORS,
+        verbose_name="% Desconto",
+    )
+    discountAmount = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Valor do desconto",
+    )
+    penaltyPercent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=PERCENT_VALIDATORS,
+        verbose_name="% Multa",
+    )
+    fineAmount = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Valor da multa",
+    )
+    feesPercent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=PERCENT_VALIDATORS,
+        verbose_name="% Juros",
+    )
+    interestAmount = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Valor dos juros",
+    )
+    chargesPercent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=PERCENT_VALIDATORS,
+        verbose_name="% Encargos",
+    )
+    chargesAmount = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Valor dos encargos",
+    )
+    totalAmount = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Valor total",
+    )
+    balance = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        editable=False,
+        verbose_name="Saldo",
+    )
+    chartOfAccounts = models.ForeignKey(
+        "administrative.ChartOfAccount",
+        on_delete=models.PROTECT,
+        related_name="accounts_payables",
+        verbose_name="Plano de contas",
+        help_text="Plano de contas do condomínio selecionado.",
+    )
+    cashAccount = models.ForeignKey(
+        "administrative.CashAccount",
+        on_delete=models.PROTECT,
+        related_name="accounts_payables",
+        null=True,
+        blank=True,
+        verbose_name="Conta de caixa",
+        help_text="Conta caixa do condomínio selecionado (opcional).",
+    )
+    is_active = models.BooleanField(
+        default=True,
+        verbose_name="Ativo",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.TO_BE_WON,
+        editable=False,
+        db_index=True,
+        verbose_name="Status",
+    )
+    errorStatus = models.TextField(
+        blank=True,
+        default="",
+        editable=False,
+        verbose_name="Erro de status",
+        help_text="Último motivo de rejeição registrado pelo servidor.",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="created_accounts_payable",
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Criado por",
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="updated_accounts_payable",
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Atualizado por",
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Criado em",
+    )
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        verbose_name="Atualizado em",
+    )
+
+    def save(self, *args, **kwargs):
+        if self.scope:
+            self.scope = self.scope.replace(day=1)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        if self.pk:
+            return (
+                f"Conta a pagar #{self.pk} - {self.title} - "
+                f"{self.scope:%m/%Y}"
+            )
+        return self.title or "12. Conta a Pagar"
+
+
+class AccountsPayablePayment(models.Model):
+    """Pagamento persistente de uma conta a pagar."""
+
+    class Meta:
+        app_label = 'financial'
+        verbose_name = "Pagamento de conta a pagar"
+        verbose_name_plural = "Pagamentos de contas a pagar"
+        ordering = ["-creditDate", "-id"]
+
+    accountsPayable = models.ForeignKey(
+        "financial.AccountsPayable",
+        on_delete=models.PROTECT,
+        related_name="payments",
+        verbose_name="Conta a pagar",
+    )
+    financialTransaction = models.ForeignKey(
+        "parameters.FinancialTransaction",
+        on_delete=models.PROTECT,
+        related_name="accounts_payable_payments",
+        verbose_name="Operação financeira",
+    )
+    creditDate = models.DateField(
+        verbose_name="Data do pagamento",
+    )
+    amountCredit = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+        verbose_name="Valor do pagamento",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="created_accounts_payable_payments",
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Criado por",
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="updated_accounts_payable_payments",
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Atualizado por",
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Criado em",
+    )
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        verbose_name="Atualizado em",
+    )
+
+    def __str__(self):
+        if self.pk:
+            return (
+                f"Pagamento #{self.pk} - Conta a pagar "
+                f"#{self.accountsPayable_id}"
+            )
+        return "Pagamento de conta a pagar"
+
+
+class AccountsPayableAttachment(models.Model):
+    """Arquivo anexado a uma conta a pagar (módulo 12)."""
+
+    class Meta:
+        app_label = "financial"
+        verbose_name = "Anexo da conta a pagar"
+        verbose_name_plural = "Anexos da conta a pagar"
+        ordering = ["id"]
+
+    accountsPayable = models.ForeignKey(
+        "financial.AccountsPayable",
+        on_delete=models.PROTECT,
+        related_name="attachments",
+        verbose_name="Conta a pagar",
+    )
+    file = models.FileField(
+        upload_to="financial/accountsPayable/",
+        validators=[validate_accounts_payable_file_extension],
+        verbose_name="Anexos",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="created_accounts_payable_attachments",
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Criado por",
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Criado em",
+    )
+
+    def __str__(self):
+        if self.pk:
+            return f"Anexo #{self.pk} - Conta a pagar #{self.accountsPayable_id}"
+        return "Anexo da conta a pagar"
+
+
+class AccountsPayablePaymentAttachment(models.Model):
+    """Arquivo anexado a um pagamento de conta a pagar."""
+
+    class Meta:
+        app_label = "financial"
+        verbose_name = "Anexo do pagamento"
+        verbose_name_plural = "Anexos dos pagamentos"
+        ordering = ["id"]
+
+    accountsPayablePayment = models.ForeignKey(
+        "financial.AccountsPayablePayment",
+        on_delete=models.PROTECT,
+        related_name="attachments",
+        verbose_name="Pagamento",
+    )
+    file = models.FileField(
+        upload_to="financial/accountsPayable/",
+        validators=[validate_accounts_payable_file_extension],
+        verbose_name="Arquivo do Documento",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="created_accounts_payable_payment_attachments",
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Criado por",
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Criado em",
+    )
+
+    def __str__(self):
+        if self.pk:
+            return (
+                f"Anexo #{self.pk} - Pagamento "
+                f"#{self.accountsPayablePayment_id}"
+            )
+        return "Anexo do pagamento"

@@ -601,3 +601,226 @@ def _collection_payment(_collection, _user):
     _collection.status = _collection.Status.PARTIAL
     _collection.save(update_fields=["balance", "status", "updated_at"])
     return payment
+
+
+@pytest.fixture
+def _entity():
+    from domains.personalities.models import Entity
+
+    return Entity.objects.create(
+        code="ENT001",
+        kind="PJ",
+        name="Fornecedor Teste",
+        cpf_cnpj="44.555.666/0001-77",
+        rg_ie="123456789",
+        email="fornecedor@example.com",
+        phone="1133334444",
+    )
+
+
+@pytest.fixture
+def _entity_two():
+    from domains.personalities.models import Entity
+
+    return Entity.objects.create(
+        code="ENT002",
+        kind="PJ",
+        name="Fornecedor Dois",
+        cpf_cnpj="55.666.777/0001-88",
+        rg_ie="987654321",
+        email="fornecedor2@example.com",
+        phone="1144445555",
+    )
+
+
+def _make_accounts_payable(condo, entity, chart_account, user, **overrides):
+    from domains.financial.models import AccountsPayable
+
+    data = {
+        "condominium": condo,
+        "paymaster": entity,
+        "financialOperations": _financial_transaction_fixture(),
+        "title": "Energia elétrica",
+        "recordDate": date(2026, 1, 5),
+        "dueDate": date(2099, 1, 10),
+        "scope": date(2026, 1, 1),
+        "documentNumber": "NF-001",
+        "originalValue": Decimal("1000.00"),
+        "discountPercent": Decimal("10.00"),
+        "penaltyPercent": Decimal("2.00"),
+        "feesPercent": Decimal("1.00"),
+        "chargesPercent": Decimal("0.50"),
+        "discountAmount": Decimal("100.00"),
+        "fineAmount": Decimal("20.00"),
+        "interestAmount": Decimal("10.00"),
+        "chargesAmount": Decimal("5.00"),
+        "totalAmount": Decimal("935.00"),
+        "balance": Decimal("935.00"),
+        "status": AccountsPayable.Status.TO_BE_WON,
+        "chartOfAccounts": chart_account,
+        "created_by": user,
+        "updated_by": user,
+    }
+    data.update(overrides)
+    return AccountsPayable.objects.create(**data)
+
+
+@pytest.fixture
+def _accounts_payable(_condo, _entity, _chart_account, _cash_account, _user):
+    return _make_accounts_payable(
+        _condo,
+        _entity,
+        _chart_account,
+        _user,
+        cashAccount=_cash_account,
+    )
+
+
+@pytest.fixture
+def _expired_accounts_payable(_condo, _entity, _chart_account, _user):
+    from domains.financial.models import AccountsPayable
+
+    return _make_accounts_payable(
+        _condo,
+        _entity,
+        _chart_account,
+        _user,
+        title="Água",
+        recordDate=date(2026, 2, 5),
+        dueDate=date(2020, 2, 10),
+        scope=date(2026, 2, 1),
+        originalValue=Decimal("100.00"),
+        discountPercent=None,
+        penaltyPercent=None,
+        feesPercent=None,
+        chargesPercent=None,
+        discountAmount=None,
+        fineAmount=None,
+        interestAmount=None,
+        chargesAmount=None,
+        totalAmount=Decimal("100.00"),
+        balance=Decimal("100.00"),
+        status=AccountsPayable.Status.EXPIRED,
+    )
+
+
+@pytest.fixture
+def _partial_accounts_payable(_condo, _entity, _chart_account, _user):
+    from domains.financial.models import (
+        AccountsPayable,
+        AccountsPayablePayment,
+    )
+
+    payable = _make_accounts_payable(
+        _condo,
+        _entity,
+        _chart_account,
+        _user,
+        title="Internet",
+        recordDate=date(2026, 3, 5),
+        dueDate=date(2099, 3, 10),
+        scope=date(2026, 3, 1),
+        discountPercent=None,
+        penaltyPercent=None,
+        feesPercent=None,
+        chargesPercent=None,
+        discountAmount=None,
+        fineAmount=None,
+        interestAmount=None,
+        chargesAmount=None,
+        totalAmount=Decimal("1000.00"),
+        balance=Decimal("600.00"),
+        status=AccountsPayable.Status.PARTIAL,
+    )
+    AccountsPayablePayment.objects.create(
+        accountsPayable=payable,
+        financialTransaction=_financial_transaction_fixture(),
+        creditDate=date(2026, 3, 10),
+        amountCredit=Decimal("400.00"),
+        created_by=_user,
+        updated_by=_user,
+    )
+    return payable
+
+
+@pytest.fixture
+def _paid_accounts_payable(_condo, _entity, _chart_account, _user):
+    from domains.financial.models import (
+        AccountsPayable,
+        AccountsPayablePayment,
+    )
+
+    payable = _make_accounts_payable(
+        _condo,
+        _entity,
+        _chart_account,
+        _user,
+        title="Telefone",
+        recordDate=date(2026, 4, 5),
+        dueDate=date(2099, 4, 10),
+        scope=date(2026, 4, 1),
+        originalValue=Decimal("100.00"),
+        discountPercent=None,
+        penaltyPercent=None,
+        feesPercent=None,
+        chargesPercent=None,
+        discountAmount=None,
+        fineAmount=None,
+        interestAmount=None,
+        chargesAmount=None,
+        totalAmount=Decimal("100.00"),
+        balance=Decimal("0.00"),
+        status=AccountsPayable.Status.PAID,
+    )
+    AccountsPayablePayment.objects.create(
+        accountsPayable=payable,
+        financialTransaction=_financial_transaction_fixture(),
+        creditDate=date(2026, 4, 10),
+        amountCredit=Decimal("100.00"),
+        created_by=_user,
+        updated_by=_user,
+    )
+    return payable
+
+
+@pytest.fixture
+def _accounts_payable_payment(_accounts_payable, _user):
+    from domains.financial.models import AccountsPayablePayment
+
+    payment = AccountsPayablePayment.objects.create(
+        accountsPayable=_accounts_payable,
+        financialTransaction=_financial_transaction_fixture(),
+        creditDate=date(2026, 1, 15),
+        amountCredit=Decimal("100.00"),
+        created_by=_user,
+        updated_by=_user,
+    )
+    _accounts_payable.balance = Decimal("835.00")
+    _accounts_payable.status = _accounts_payable.Status.PARTIAL
+    _accounts_payable.save(
+        update_fields=["balance", "status", "updated_at"]
+    )
+    return payment
+
+
+@pytest.fixture
+def _valid_accounts_payable_form_data(
+    _condo, _entity, _chart_account, _cash_account
+):
+    return {
+        "condominium": _condo.pk,
+        "paymaster": _entity.pk,
+        "financialOperations": _financial_transaction_fixture().pk,
+        "title": "Energia elétrica",
+        "scope": "01-2026",
+        "dueDate": "2099-01-10",
+        "documentNumber": "NF-001",
+        "originalValue": "1.000,00",
+        "discountPercent": "10,00",
+        "penaltyPercent": "2,00",
+        "feesPercent": "1,00",
+        "chargesPercent": "0,50",
+        "chartOfAccounts": _chart_account.pk,
+        "cashAccount": _cash_account.pk,
+        "is_active": "on",
+    }

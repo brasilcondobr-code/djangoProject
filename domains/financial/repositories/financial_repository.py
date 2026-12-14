@@ -3,7 +3,7 @@ from django.db.models import Sum
 from domains.financial.models import (
     Agreement, PaymentSlip, Cash, Collection, Shopping, Loan,
     NewRelease, Payment, CollectionCredit, Apportionment, Receipt,
-    BankTransfer
+    BankTransfer, AccountsPayable, AccountsPayablePayment
 )
 
 
@@ -109,6 +109,56 @@ class FinancialRepository:
         return Collection.objects.filter(pk=collection_id).update(
             errorStatus=message
         )
+
+    @staticmethod
+    def get_all_accounts_payable():
+        return AccountsPayable.objects.all()
+
+    @staticmethod
+    def get_accounts_payable_by_id(accounts_payable_id):
+        try:
+            return AccountsPayable.objects.select_related(
+                "condominium",
+                "paymaster",
+                "financialOperations",
+                "chartOfAccounts",
+                "cashAccount",
+                "created_by",
+                "updated_by",
+            ).get(pk=accounts_payable_id)
+        except AccountsPayable.DoesNotExist:
+            return None
+
+    @staticmethod
+    def get_accounts_payable_for_update(accounts_payable_id):
+        """Obtém a conta a pagar com bloqueio de linha."""
+        return AccountsPayable.objects.select_for_update().get(
+            pk=accounts_payable_id
+        )
+
+    @staticmethod
+    def get_accounts_payable_payments(accounts_payable_id):
+        return AccountsPayablePayment.objects.filter(
+            accountsPayable_id=accounts_payable_id
+        ).select_related(
+            "financialTransaction",
+            "created_by",
+            "updated_by",
+        ).order_by("creditDate", "id")
+
+    @staticmethod
+    def get_accounts_payable_payments_total(accounts_payable_id):
+        total = AccountsPayablePayment.objects.filter(
+            accountsPayable_id=accounts_payable_id
+        ).aggregate(total=Sum("amountCredit"))["total"]
+        return total or 0
+
+    @staticmethod
+    def set_accounts_payable_error_status(accounts_payable_id, message):
+        """Grava o erro fora do savepoint que falhou."""
+        return AccountsPayable.objects.filter(
+            pk=accounts_payable_id
+        ).update(errorStatus=message)
 
     @staticmethod
     def get_all_shoppings():

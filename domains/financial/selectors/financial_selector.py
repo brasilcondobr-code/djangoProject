@@ -1,6 +1,7 @@
 from domains.financial.models import (
     Agreement, PaymentSlip, Cash, Collection, Shopping, Loan, 
-    NewRelease, Payment, Apportionment, Receipt, BankTransfer
+    NewRelease, Payment, Apportionment, Receipt, BankTransfer,
+    AccountsPayable
 )
 
 class FinancialSelector:
@@ -47,3 +48,7 @@ class FinancialSelector:
     @staticmethod
     def get_all_bank_transfers():
         return BankTransfer.objects.all()
+
+    @staticmethod
+    def get_all_accounts_payable():
+        return AccountsPayable.objects.all()
