@@ -56,3 +56,18 @@ class AccountsPayableValidationError(AccountsPayableError):
 class AccountsPayableTransitionError(AccountsPayableError):
     """Invalid status transition for an AccountsPayable record."""
     pass
+
+
+class AccountsReceivableError(FinancialException):
+    """Base error for the AccountsReceivable domain."""
+    pass
+
+
+class AccountsReceivableValidationError(AccountsReceivableError):
+    """Validation error for an AccountsReceivable record or its operations."""
+    pass
+
+
+class AccountsReceivableTransitionError(AccountsReceivableError):
+    """Invalid status transition for an AccountsReceivable record."""
+    pass

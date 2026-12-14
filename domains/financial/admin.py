@@ -16,6 +16,7 @@ from django.utils.html import format_html, format_html_join
 
 from domains.financial.exceptions import (
     AccountsPayableError,
+    AccountsReceivableError,
     CollectionError,
 )
 from domains.financial.repositories import FinancialRepository
@@ -26,6 +27,10 @@ from .forms import (
     AccountsPayablePaymentForm,
     AccountsPayablePaymentFormSet,
     AccountsPayablePaymentInlineForm,
+    AccountsReceivableForm,
+    AccountsReceivableReceiptForm,
+    AccountsReceivableReceiptFormSet,
+    AccountsReceivableReceiptInlineForm,
     CashForm,
     CollectionCreditForm,
     CollectionCreditFormSet,
@@ -38,9 +43,11 @@ from .models import (
     Agreement, PaymentSlip, Cash, Collection, CollectionCredit, Shopping,
     Loan, NewRelease, Payment, Apportionment, Receipt, BankTransfer,
     AccountsPayable, AccountsPayablePayment,
+    AccountsReceivable, AccountsReceivableReceipt,
 )
 from .services import (
     AccountsPayableService,
+    AccountsReceivableService,
     CashService,
     CollectionService,
     NewReleaseService,
@@ -1518,3 +1525,413 @@ class ReceiptAdmin(admin.ModelAdmin):
 @admin.register(BankTransfer)
 class BankTransferAdmin(admin.ModelAdmin):
     pass
+
+
+class AccountsReceivableReceiptInline(admin.TabularInline):
+    """Recebimentos da conta a receber, recalculados no ``save_formset``."""
+
+    model = AccountsReceivableReceipt
+    form = AccountsReceivableReceiptInlineForm
+    formset = AccountsReceivableReceiptFormSet
+    extra = 1
+    can_delete = False
+    fields = (
+        "financialTransaction",
+        "creditDate",
+        "amountCredit",
+        "fileCredit",
+    )
+    verbose_name = "Recebimento"
+    verbose_name_plural = "Recebimento"
+
+    @admin.display(description="Arquivo do Documento")
+    def fileCredit(self, obj):
+        """Exibe os anexos do recebimento no modo somente leitura."""
+        return _attachments_links(obj.attachments.all())
+
+    def has_add_permission(self, request, obj=None):
+        if obj is not None and not AccountsReceivableService.can_settle(obj):
+            return False
+        return super().has_add_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj is not None and not AccountsReceivableService.can_settle(obj):
+            return [field.name for field in self.model._meta.fields]
+        return super().get_readonly_fields(request, obj)
+
+
+@admin.register(AccountsReceivable)
+class AccountsReceivableAdmin(admin.ModelAdmin):
+    """Administração do módulo 13. Contas a Receber.
+
+    A edição é permitida somente em ``A vencer`` e com a conta ativa. O
+    saldo, o total, o status e a auditoria são somente leitura. As ações em
+    lote revalidam cada item no servidor e reportam ID e motivo.
+    """
+
+    form = AccountsReceivableForm
+    inlines = (AccountsReceivableReceiptInline,)
+    list_display = (
+        "id",
+        "condominium",
+        "paymaster",
+        "title",
+        "receivedDate",
+        "scope_display",
+        "dueDate",
+        "total_display",
+        "balance_display",
+        "status_display",
+        "is_active",
+    )
+    list_display_links = ("id",)
+    list_filter = (
+        "status",
+        ScopeMonthFilter,
+        "is_active",
+        "condominium",
+        "paymaster",
+    )
+    search_fields = (
+        "title",
+        "documentNumber",
+        "paymaster__name",
+        "paymaster__cpf_cnpj",
+        "condominium__name",
+        "condominium__cnpj",
+        "chartOfAccounts__account_code",
+        "chartOfAccounts__account_name",
+        "financialOperations__description",
+    )
+    autocomplete_fields = (
+        "condominium",
+        "paymaster",
+        "financialOperations",
+        "chartOfAccounts",
+        "cashAccount",
+    )
+    readonly_fields = (
+        "receivedDate",
+        "discountAmount",
+        "fineAmount",
+        "interestAmount",
+        "chargesAmount",
+        "totalAmount",
+        "balance",
+        "status_display",
+        "errorStatus",
+        "created_by",
+        "updated_by",
+        "created_at",
+        "updated_at",
+    )
+    list_select_related = (
+        "condominium",
+        "paymaster",
+        "financialOperations",
+        "chartOfAccounts",
+        "cashAccount",
+        "created_by",
+        "updated_by",
+    )
+    list_per_page = 25
+    ordering = ("-dueDate", "-id")
+    actions = (
+        "atualizar_contas_receber",
+        "efetuar_recebimento",
+        "excluir_contas_receber",
+    )
+    save_on_top = True
+
+    # Jazzmin: a aba Auditoria deve ser a última, depois do inline Recebimento.
+    jazzmin_section_order = (
+        "Principal",
+        "Recebimento",
+        "Auditoria",
+    )
+
+    fieldsets = (
+        (
+            "Principal",
+            {
+                "fields": (
+                    "condominium",
+                    "paymaster",
+                    "financialOperations",
+                    "title",
+                    "receivedDate",
+                    "dueDate",
+                    "scope",
+                    "documentNumber",
+                    "originalValue",
+                    "discountPercent",
+                    "discountAmount",
+                    "penaltyPercent",
+                    "fineAmount",
+                    "feesPercent",
+                    "interestAmount",
+                    "chargesPercent",
+                    "chargesAmount",
+                    "totalAmount",
+                    "balance",
+                    "file",
+                    "chartOfAccounts",
+                    "cashAccount",
+                ),
+            },
+        ),
+        (
+            "Auditoria",
+            {
+                "fields": (
+                    "is_active",
+                    "status_display",
+                    "errorStatus",
+                    "created_by",
+                    "updated_by",
+                    "created_at",
+                    "updated_at",
+                ),
+            },
+        ),
+    )
+
+    @property
+    def media(self):
+        extra = "" if settings.DEBUG else ".min"
+        return super().media + forms.Media(
+            js=(
+                f"admin/js/vendor/jquery/jquery{extra}.js",
+                f"admin/js/vendor/select2/select2.full{extra}.js",
+                "js/jquery.mask.min.js",
+                "admin/js/jquery.init.js",
+                _static_with_mtime("js/accounts_receivable_admin.js"),
+            ),
+        )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related(
+            "condominium",
+            "paymaster",
+            "financialOperations",
+            "chartOfAccounts",
+            "cashAccount",
+            "created_by",
+            "updated_by",
+        )
+
+    def has_change_permission(self, request, obj=None):
+        if obj is not None and not AccountsReceivableService.can_edit(obj):
+            return False
+        return super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        if obj is not None:
+            if not AccountsReceivableService.can_delete(obj):
+                return False
+            if obj.receipts.exists():
+                return False
+        return super().has_delete_permission(request, obj)
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
+    def save_model(self, request, obj, form, change):
+        AccountsReceivableService.save_instance(
+            obj,
+            user=request.user,
+            is_new=not change,
+        )
+        form.persist_attachments(obj, request.user)
+
+    def delete_model(self, request, obj):
+        AccountsReceivableService.delete_instance(obj, user=request.user)
+
+    def delete_queryset(self, request, queryset):
+        for obj in queryset:
+            if not AccountsReceivableService.can_delete(obj):
+                raise PermissionDenied(
+                    "Não é permitido excluir contas a receber que não "
+                    "estejam em 'A vencer'."
+                )
+            if obj.receipts.exists():
+                raise PermissionDenied(
+                    "Não é permitido excluir contas a receber com "
+                    "recebimentos vinculados."
+                )
+        super().delete_queryset(request, queryset)
+
+    def save_formset(self, request, form, formset, change):
+        new_forms = [
+            inline_form
+            for inline_form in formset.forms
+            if inline_form.cleaned_data and not inline_form.instance.pk
+        ]
+        instances = formset.save(commit=False)
+        for instance in formset.deleted_objects:
+            instance.delete()
+        for instance in instances:
+            if isinstance(instance, AccountsReceivableReceipt):
+                if instance.pk is None:
+                    instance.created_by = request.user
+                instance.updated_by = request.user
+            instance.save()
+        formset.save_m2m()
+
+        for inline_form in new_forms:
+            inline_form.persist_attachments(
+                inline_form.instance,
+                request.user,
+            )
+
+        if form.instance.pk:
+            AccountsReceivableService.recalculate(
+                form.instance,
+                user=request.user,
+            )
+
+    @admin.action(
+        description="Atualizar Contas a Receber",
+        permissions=("change",),
+    )
+    def atualizar_contas_receber(self, request, queryset):
+        results = AccountsReceivableService.update_accounts_receivable(
+            list(queryset.values_list("pk", flat=True)),
+            user=request.user,
+        )
+        self._report_results(request, results, "atualizada(s)")
+
+    @admin.action(
+        description="Excluir contas a receber selecionadas",
+        permissions=("delete",),
+    )
+    def excluir_contas_receber(self, request, queryset):
+        results = AccountsReceivableService.delete_many(
+            list(queryset.values_list("pk", flat=True)),
+            user=request.user,
+        )
+        self._report_results(request, results, "excluída(s)")
+
+    @admin.action(
+        description="Efetuar Recebimento",
+        permissions=("change",),
+    )
+    def efetuar_recebimento(self, request, queryset):
+        selected_ids = request.POST.getlist("_selected_action") or [
+            str(pk) for pk in queryset.values_list("pk", flat=True)
+        ]
+        accounts_receivables = AccountsReceivable.objects.filter(
+            pk__in=selected_ids
+        ).select_related(
+            "condominium",
+            "paymaster",
+        ).order_by("id")
+
+        if "apply" in request.POST:
+            form = AccountsReceivableReceiptForm(
+                request.POST,
+                request.FILES,
+                accounts_receivables=accounts_receivables,
+            )
+            if form.is_valid():
+                data = form.cleaned_data
+                try:
+                    AccountsReceivableService.register_receipt(
+                        data["accountsReceivable"],
+                        data["financialTransaction"],
+                        data["creditDate"],
+                        data["amountCredit"],
+                        files=data["fileCredit"],
+                        user=request.user,
+                    )
+                except AccountsReceivableError as exc:
+                    self.message_user(
+                        request,
+                        str(exc),
+                        messages.ERROR,
+                    )
+                else:
+                    self.message_user(
+                        request,
+                        "Recebimento registrado para a conta a receber "
+                        f"#{data['accountsReceivable'].pk}.",
+                        messages.SUCCESS,
+                    )
+                    return redirect(
+                        "admin:financial_accountsreceivable_changelist"
+                    )
+        else:
+            form = AccountsReceivableReceiptForm(
+                accounts_receivables=accounts_receivables,
+                initial={"creditDate": timezone.localdate()},
+            )
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": "Efetuar recebimento",
+            "form": form,
+            "selected_ids": selected_ids,
+            "opts": self.model._meta,
+            "action": "efetuar_recebimento",
+        }
+        return TemplateResponse(
+            request,
+            "admin/financial/accounts_receivable_payment.html",
+            context,
+        )
+
+    def _report_results(self, request, results, success_label):
+        successes = [
+            result["id"] for result in results if result["success"]
+        ]
+        failures = [
+            result for result in results if not result["success"]
+        ]
+
+        if successes:
+            ids = ", ".join(str(pk) for pk in successes)
+            self.message_user(
+                request,
+                f"{len(successes)} registro(s) {success_label}: "
+                f"IDs {ids}.",
+                messages.SUCCESS,
+            )
+
+        for failure in failures:
+            self.message_user(
+                request,
+                f"ID {failure['id']}: {failure['reason']}",
+                messages.WARNING,
+            )
+
+    @admin.display(description="Competência", ordering="scope")
+    def scope_display(self, obj):
+        if not obj.scope:
+            return "-"
+        return date_format(obj.scope, "F/Y").capitalize()
+
+    @admin.display(description="Valor total", ordering="totalAmount")
+    def total_display(self, obj):
+        if obj.totalAmount is None:
+            return "-"
+        return number_format(obj.totalAmount, 2, force_grouping=True)
+
+    @admin.display(description="Saldo", ordering="balance")
+    def balance_display(self, obj):
+        return number_format(obj.balance, 2, force_grouping=True)
+
+    @admin.display(description="Status", ordering="status")
+    def status_display(self, obj=None):
+        if obj is None:
+            return AccountsReceivable.Status.TO_BE_WON.label
+        return obj.get_status_display()
+
+    @admin.display(description="Anexos")
+    def file(self, obj):
+        """Exibe os anexos da conta a receber no modo somente leitura."""
+        return _attachments_links(obj.attachments.all())

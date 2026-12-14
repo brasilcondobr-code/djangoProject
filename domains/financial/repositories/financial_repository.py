@@ -3,7 +3,8 @@ from django.db.models import Sum
 from domains.financial.models import (
     Agreement, PaymentSlip, Cash, Collection, Shopping, Loan,
     NewRelease, Payment, CollectionCredit, Apportionment, Receipt,
-    BankTransfer, AccountsPayable, AccountsPayablePayment
+    BankTransfer, AccountsPayable, AccountsPayablePayment,
+    AccountsReceivable, AccountsReceivableReceipt,
 )
 
 
@@ -158,6 +159,58 @@ class FinancialRepository:
         """Grava o erro fora do savepoint que falhou."""
         return AccountsPayable.objects.filter(
             pk=accounts_payable_id
+        ).update(errorStatus=message)
+
+    @staticmethod
+    def get_all_accounts_receivable():
+        return AccountsReceivable.objects.all()
+
+    @staticmethod
+    def get_accounts_receivable_by_id(accounts_receivable_id):
+        try:
+            return AccountsReceivable.objects.select_related(
+                "condominium",
+                "paymaster",
+                "financialOperations",
+                "chartOfAccounts",
+                "cashAccount",
+                "created_by",
+                "updated_by",
+            ).get(pk=accounts_receivable_id)
+        except AccountsReceivable.DoesNotExist:
+            return None
+
+    @staticmethod
+    def get_accounts_receivable_for_update(accounts_receivable_id):
+        """Obtém a conta a receber com bloqueio de linha."""
+        return AccountsReceivable.objects.select_for_update().get(
+            pk=accounts_receivable_id
+        )
+
+    @staticmethod
+    def get_accounts_receivable_receipts(accounts_receivable_id):
+        return AccountsReceivableReceipt.objects.filter(
+            accountsReceivable_id=accounts_receivable_id
+        ).select_related(
+            "financialTransaction",
+            "created_by",
+            "updated_by",
+        ).order_by("creditDate", "id")
+
+    @staticmethod
+    def get_accounts_receivable_receipts_total(accounts_receivable_id):
+        total = AccountsReceivableReceipt.objects.filter(
+            accountsReceivable_id=accounts_receivable_id
+        ).aggregate(total=Sum("amountCredit"))["total"]
+        return total or 0
+
+    @staticmethod
+    def set_accounts_receivable_error_status(
+        accounts_receivable_id, message
+    ):
+        """Grava o erro fora do savepoint que falhou."""
+        return AccountsReceivable.objects.filter(
+            pk=accounts_receivable_id
         ).update(errorStatus=message)
 
     @staticmethod

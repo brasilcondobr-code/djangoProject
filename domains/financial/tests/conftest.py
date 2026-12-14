@@ -824,3 +824,198 @@ def _valid_accounts_payable_form_data(
         "cashAccount": _cash_account.pk,
         "is_active": "on",
     }
+
+
+def _make_accounts_receivable(condo, entity, chart_account, user, **overrides):
+    from domains.financial.models import AccountsReceivable
+
+    data = {
+        "condominium": condo,
+        "paymaster": entity,
+        "financialOperations": _financial_transaction_fixture(),
+        "title": "Aluguel de salão",
+        "receivedDate": date(2026, 1, 5),
+        "dueDate": date(2099, 1, 10),
+        "scope": date(2026, 1, 1),
+        "documentNumber": "REC-001",
+        "originalValue": Decimal("1000.00"),
+        "discountPercent": Decimal("10.00"),
+        "penaltyPercent": Decimal("2.00"),
+        "feesPercent": Decimal("1.00"),
+        "chargesPercent": Decimal("0.50"),
+        "discountAmount": Decimal("100.00"),
+        "fineAmount": Decimal("20.00"),
+        "interestAmount": Decimal("10.00"),
+        "chargesAmount": Decimal("5.00"),
+        "totalAmount": Decimal("935.00"),
+        "balance": Decimal("935.00"),
+        "status": AccountsReceivable.Status.TO_BE_WON,
+        "chartOfAccounts": chart_account,
+        "created_by": user,
+        "updated_by": user,
+    }
+    data.update(overrides)
+    return AccountsReceivable.objects.create(**data)
+
+
+@pytest.fixture
+def _accounts_receivable(
+    _condo, _entity, _chart_account, _cash_account, _user
+):
+    return _make_accounts_receivable(
+        _condo,
+        _entity,
+        _chart_account,
+        _user,
+        cashAccount=_cash_account,
+    )
+
+
+@pytest.fixture
+def _expired_accounts_receivable(_condo, _entity, _chart_account, _user):
+    from domains.financial.models import AccountsReceivable
+
+    return _make_accounts_receivable(
+        _condo,
+        _entity,
+        _chart_account,
+        _user,
+        title="Taxa de mudança",
+        receivedDate=date(2026, 2, 5),
+        dueDate=date(2020, 2, 10),
+        scope=date(2026, 2, 1),
+        originalValue=Decimal("100.00"),
+        discountPercent=None,
+        penaltyPercent=None,
+        feesPercent=None,
+        chargesPercent=None,
+        discountAmount=None,
+        fineAmount=None,
+        interestAmount=None,
+        chargesAmount=None,
+        totalAmount=Decimal("100.00"),
+        balance=Decimal("100.00"),
+        status=AccountsReceivable.Status.EXPIRED,
+    )
+
+
+@pytest.fixture
+def _partial_accounts_receivable(_condo, _entity, _chart_account, _user):
+    from domains.financial.models import (
+        AccountsReceivable,
+        AccountsReceivableReceipt,
+    )
+
+    receivable = _make_accounts_receivable(
+        _condo,
+        _entity,
+        _chart_account,
+        _user,
+        title="Reserva de churrasqueira",
+        receivedDate=date(2026, 3, 5),
+        dueDate=date(2099, 3, 10),
+        scope=date(2026, 3, 1),
+        discountPercent=None,
+        penaltyPercent=None,
+        feesPercent=None,
+        chargesPercent=None,
+        discountAmount=None,
+        fineAmount=None,
+        interestAmount=None,
+        chargesAmount=None,
+        totalAmount=Decimal("1000.00"),
+        balance=Decimal("600.00"),
+        status=AccountsReceivable.Status.PARTIAL,
+    )
+    AccountsReceivableReceipt.objects.create(
+        accountsReceivable=receivable,
+        financialTransaction=_financial_transaction_fixture(),
+        creditDate=date(2026, 3, 10),
+        amountCredit=Decimal("400.00"),
+        created_by=_user,
+        updated_by=_user,
+    )
+    return receivable
+
+
+@pytest.fixture
+def _received_accounts_receivable(_condo, _entity, _chart_account, _user):
+    from domains.financial.models import (
+        AccountsReceivable,
+        AccountsReceivableReceipt,
+    )
+
+    receivable = _make_accounts_receivable(
+        _condo,
+        _entity,
+        _chart_account,
+        _user,
+        title="Multa de obra",
+        receivedDate=date(2026, 4, 5),
+        dueDate=date(2099, 4, 10),
+        scope=date(2026, 4, 1),
+        originalValue=Decimal("100.00"),
+        discountPercent=None,
+        penaltyPercent=None,
+        feesPercent=None,
+        chargesPercent=None,
+        discountAmount=None,
+        fineAmount=None,
+        interestAmount=None,
+        chargesAmount=None,
+        totalAmount=Decimal("100.00"),
+        balance=Decimal("0.00"),
+        status=AccountsReceivable.Status.RECEIVED,
+    )
+    AccountsReceivableReceipt.objects.create(
+        accountsReceivable=receivable,
+        financialTransaction=_financial_transaction_fixture(),
+        creditDate=date(2026, 4, 10),
+        amountCredit=Decimal("100.00"),
+        created_by=_user,
+        updated_by=_user,
+    )
+    return receivable
+
+
+@pytest.fixture
+def _accounts_receivable_receipt(_accounts_receivable, _user):
+    from domains.financial.models import AccountsReceivableReceipt
+
+    receipt = AccountsReceivableReceipt.objects.create(
+        accountsReceivable=_accounts_receivable,
+        financialTransaction=_financial_transaction_fixture(),
+        creditDate=date(2026, 1, 15),
+        amountCredit=Decimal("100.00"),
+        created_by=_user,
+        updated_by=_user,
+    )
+    _accounts_receivable.balance = Decimal("835.00")
+    _accounts_receivable.status = _accounts_receivable.Status.PARTIAL
+    _accounts_receivable.save(
+        update_fields=["balance", "status", "updated_at"]
+    )
+    return receipt
+
+
+@pytest.fixture
+def _valid_accounts_receivable_form_data(
+    _condo, _entity, _chart_account, _cash_account
+):
+    return {
+        "condominium": _condo.pk,
+        "paymaster": _entity.pk,
+        "financialOperations": _financial_transaction_fixture().pk,
+        "title": "Aluguel de salão",
+        "scope": "01-2026",
+        "dueDate": "2099-01-10",
+        "documentNumber": "REC-001",
+        "originalValue": "1.000,00",
+        "discountPercent": "10,00",
+        "penaltyPercent": "2,00",
+        "feesPercent": "1,00",
+        "chargesPercent": "0,50",
+        "chartOfAccounts": _chart_account.pk,
+        "cashAccount": _cash_account.pk,
+        "is_active": "on",
+    }

@@ -2,7 +2,9 @@ from .financial_models import (
     Agreement, PaymentSlip, Cash, Collection, Shopping, Loan,
     NewRelease, Payment, CollectionCredit, Apportionment, Receipt,
     BankTransfer, AccountsPayable, AccountsPayablePayment,
-    AccountsPayableAttachment, AccountsPayablePaymentAttachment
+    AccountsPayableAttachment, AccountsPayablePaymentAttachment,
+    AccountsReceivable, AccountsReceivableReceipt,
+    AccountsReceivableAttachment, AccountsReceivableReceiptAttachment,
 )
 
 __all__ = [
@@ -22,4 +24,8 @@ __all__ = [
     "AccountsPayablePayment",
     "AccountsPayableAttachment",
     "AccountsPayablePaymentAttachment",
+    "AccountsReceivable",
+    "AccountsReceivableReceipt",
+    "AccountsReceivableAttachment",
+    "AccountsReceivableReceiptAttachment",
 ]
