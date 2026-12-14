@@ -163,6 +163,7 @@ class ResidentFormAdmin(forms.ModelForm):
             'profission': 'Profissão',
             'photo': 'Foto',
             'is_primary': 'Principal',
+            'payer': 'Pagador',
             'is_resident': 'Residente',
             'is_active': 'Ativo',
             'created_at': 'Criado em',
@@ -185,6 +186,7 @@ class ResidentFormAdmin(forms.ModelForm):
             'date_of_birth': 'Digite a data de nascimento do(a) morador(a)',
             'profission': 'Digite a profissão do(a) morador(a)',
             'is_primary': 'Indique se o(a) morador(a) é o principal da unidade',
+            'payer': 'Indique se o(a) morador(a) é o pagador da unidade. Só pode haver um pagador por unidade.',
             'is_resident': 'Indique se o(a) morador(a) é um morador da unidade',
             'is_active': 'Indique se o(a) morador(a) está ativo',
             'photo': 'Selecione uma foto do(a) morador(a)',
@@ -258,6 +260,7 @@ class ResidentFormAdmin(forms.ModelForm):
         exclude = [
             'created_at',
             'updated_at',
+            'status',
         ]
         
     def __init__(self, *args, **kwargs):

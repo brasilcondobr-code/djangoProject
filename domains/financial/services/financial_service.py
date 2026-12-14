@@ -45,3 +45,7 @@ class FinancialService:
     @staticmethod
     def get_all_bank_transfers():
         return FinancialSelector.get_all_bank_transfers()
+
+    @staticmethod
+    def get_all_accounts_payable():
+        return FinancialSelector.get_all_accounts_payable()

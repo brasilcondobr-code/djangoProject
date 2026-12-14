@@ -10,8 +10,11 @@ from .models import (
     ChartofaccountsSubgroup, ChartofaccountsStatus, VotingType,
     AssemblyStatus, TopicOption, ConciergeServiceCategory, CategoryPhone,
     TypesOfRental,
+    TypesOfMaintenanceReservations,
+    FundFinancial,
+    FinancialTransaction,
 )
-from .forms import AddressesForm, StatesForm, TypesVisitorRestrictionsForm, ResidentTypeForm, DocumentTypeForm, InfractionsTypeForm, VotingTypeForm, AssemblyStatusForm, TopicOptionForm, ConciergeServiceCategoryForm, CategoryPhoneForm, TypesOfRentalForm
+from .forms import AddressesForm, StatesForm, TypesVisitorRestrictionsForm, ResidentTypeForm, DocumentTypeForm, InfractionsTypeForm, VotingTypeForm, AssemblyStatusForm, TopicOptionForm, ConciergeServiceCategoryForm, CategoryPhoneForm, TypesOfRentalForm, TypesOfMaintenanceReservationsForm, FundFinancialForm, FinancialTransactionForm
 
 
 @admin.register(TypesCondominium)
@@ -374,6 +377,89 @@ class TypesOfRentalAdmin(admin.ModelAdmin):
         }),
         ('Limites', {
             'fields': ('numberOfAppointments', 'numberOfReservations'),
+        }),
+        ('Auditoria', {
+            'classes': ('collapse',),
+            'fields': ('created_at', 'updated_at'),
+        }),
+    )
+
+
+@admin.register(TypesOfMaintenanceReservations)
+class TypesOfMaintenanceReservationsAdmin(admin.ModelAdmin):
+    form = TypesOfMaintenanceReservationsForm
+    list_display = ('description', 'is_active', 'created_at', 'updated_at')
+    list_display_links = ('description',)
+    search_fields = ('description',)
+    list_filter = ('is_active',)
+    ordering = ('description',)
+    readonly_fields = ('created_at', 'updated_at')
+    list_per_page = 25
+    empty_value_display = '-'
+
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'classes': ('collapse',),
+            'fields': ('created_at', 'updated_at'),
+        }),
+    )
+
+
+@admin.register(FundFinancial)
+class FundFinancialAdmin(admin.ModelAdmin):
+    form = FundFinancialForm
+    list_display = (
+        'description', 'condominium', 'is_active', 'created_at', 'updated_at',
+    )
+    list_display_links = ('description',)
+    search_fields = (
+        'description',
+        'condominium__name',
+        'condominium__code',
+        'condominium__cnpj',
+    )
+    list_filter = ('condominium', 'is_active')
+    ordering = ('description',)
+    readonly_fields = ('created_at', 'updated_at')
+    autocomplete_fields = ('condominium',)
+    list_select_related = ('condominium',)
+    list_per_page = 25
+    empty_value_display = '-'
+
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('condominium', 'description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'classes': ('collapse',),
+            'fields': ('created_at', 'updated_at'),
+        }),
+    )
+
+    class Media:
+        css = {
+            'all': ('css/fund_financial_admin.css',),
+        }
+
+
+@admin.register(FinancialTransaction)
+class FinancialTransactionAdmin(admin.ModelAdmin):
+    form = FinancialTransactionForm
+    list_display = ('description', 'is_active', 'created_at', 'updated_at')
+    list_display_links = ('description',)
+    search_fields = ('description',)
+    list_filter = ('is_active',)
+    ordering = ('description',)
+    readonly_fields = ('created_at', 'updated_at')
+    list_per_page = 25
+    empty_value_display = '-'
+
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('description', 'is_active'),
         }),
         ('Auditoria', {
             'classes': ('collapse',),

@@ -1,4 +1,7 @@
+from django.conf import settings
 from django.db import models
+from django.db.models import Q
+
 from .condominium_unit import CondominiumUnit
 
 class SexChoices(models.TextChoices):
@@ -37,8 +40,19 @@ class Resident(models.Model):
     date_of_birth = models.DateField(blank=True, null=True, verbose_name="Data de nascimento")
     profission = models.CharField(max_length=100, blank=True, verbose_name="Profissão")
     is_primary = models.BooleanField(default=False, verbose_name="Principal")
+    payer = models.BooleanField(
+        default=False,
+        verbose_name="Pagador",
+        help_text="Indica se o(a) morador(a) é o pagador da unidade.",
+    )
     is_resident = models.BooleanField(default=True, verbose_name="É residente")
     is_active = models.BooleanField(default=True, verbose_name="Ativo")
+    status = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        verbose_name="Status",
+    )
     photo = models.ImageField(upload_to='residents/photos/', null=True, blank=True, verbose_name="Foto")
     
     situation = models.CharField(
@@ -108,6 +122,24 @@ class Resident(models.Model):
     
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Criado em")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Atualizado em")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="created_residents",
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Usuário que criou o registro",
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="updated_residents",
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Usuário de atualização",
+    )
 
     class Meta:
         app_label = 'residents'
@@ -115,6 +147,17 @@ class Resident(models.Model):
         verbose_name = "02. Morador"
         verbose_name_plural = "02. Moradores"
         unique_together = (("unit", "name"), ("unit", "cpf"), ("unit", "rg"))
+        constraints = [
+            models.UniqueConstraint(
+                fields=["unit"],
+                condition=Q(payer=True),
+                name="uniq_resident_payer_per_unit",
+                violation_error_message=(
+                    "Não é possível registrar mais de um pagador por "
+                    "condomínio/unidade."
+                ),
+            ),
+        ]
         db_table = 'residents_resident'
 
     

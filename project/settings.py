@@ -161,7 +161,7 @@ STATICFILES_DIRS = [
 ]
 
 # Media files
-MEDIA_URL = 'media/'
+MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 
 # Default primary key field type
@@ -320,6 +320,9 @@ JAZZMIN_SETTINGS = {
         "parameters.ConciergeServiceCategory": "fa-solid fa-concierge-bell",
         "parameters.CategoryPhone": "fa-solid fa-tags",
         "parameters.TypesOfRental": "fas fa-file-signature",
+        "parameters.typesofmaintenancereservations": "fas fa-piggy-bank",
+        "parameters.fundfinancial": "fa-solid fa-handshake-slash",
+        "parameters.financialtransaction": "fas fa-exchange-alt",
         "residents.CondominiumUnit": "fas fa-building",
         "residents.Resident": "fas fa-user-tie",
         "residents.Vehicle": "fas fa-car",
@@ -341,7 +344,6 @@ JAZZMIN_SETTINGS = {
         "reservations.Rentals": "fa-solid fa-location-arrow",
         "reservations.MaintenanceReservations": "fas fa-tools",
         "reservations.MoveReservations": "fas fa-truck-moving",
-        "reservations.Reforms": "fas fa-hammer",
         "gatehouse.Shift": "fa-solid fa-sun",
         "gatehouse.ServiceTransition": "fa-solid fa-people-arrows",
         "gatehouse.UsefulPhoneNumber": "fa-solid fa-phone",
@@ -362,6 +364,7 @@ JAZZMIN_SETTINGS = {
         "administrative.Task": "fas fa-tasks",
         "administrative.VirtualMeeting": "fa-solid fa-elevator",
         "administrative.BankAccount": "fas fa-piggy-bank",
+        "administrative.CashAccount": "fa-solid fa-film",
         "financial.Agreement": "fas fa-handshake",
         "financial.PaymentSlip": "fas fa-file-invoice-dollar",
         "financial.Cash": "fas fa-cash-register",
@@ -373,6 +376,9 @@ JAZZMIN_SETTINGS = {
         "financial.Apportionment": "fa-solid fa-chart-pie",
         "financial.Receipt": "fas fa-receipt",
         "financial.BankTransfer": "fa-solid fa-square-poll-horizontal",
+        "financial.AccountsPayable": "fas fa-file-invoice",
+        "financial.AccountsReceivable": "fas fa-file-invoice-dollar",
+        "financial.AccountsReceivableReceipt": "fas fa-hand-holding-usd",
         "system.TechnicalSupportTicket": "fas fa-wrench",
         "system.EmailConfiguration": "fas fa-envelope",
         "system.SMSConfiguration": "fas fa-sms",

@@ -2,14 +2,29 @@ import pytest
 from decimal import Decimal
 from django.utils import timezone
 from django.contrib.auth.models import User
-from domains.administrative.models import Bank, VirtualMeeting
+from domains.administrative.models import (
+    Bank,
+    BankAccount,
+    CashAccount,
+    CashAccountSequence,
+    ChartOfAccount,
+    VirtualMeeting,
+)
 from domains.condominium.models import Condominium
 from domains.email_service.models import (
     ConnectionStatus,
     SMTPConfiguration,
     TypesProvider,
 )
-from domains.parameters.models import BankAccountType, States, TypesCondominium, Addresses
+from domains.parameters.models import (
+    Accountingclasstypes,
+    Addresses,
+    BankAccountType,
+    ChartofaccountsStatus,
+    Chartofaccountstype,
+    States,
+    TypesCondominium,
+)
 from domains.parameters.models import VotingType, AssemblyStatus, ResidentType
 from domains.residents.models.condominium_unit import CondominiumUnit
 from domains.residents.models.resident import Resident
@@ -53,6 +68,64 @@ def _bank():
 @pytest.fixture
 def _acc_type():
     return BankAccountType.objects.create(description='Conta Corrente')
+
+
+@pytest.fixture
+def _bank_account(_bank, _condo, _acc_type):
+    return BankAccount.objects.create(
+        bank=_bank,
+        condominium=_condo,
+        account_type=_acc_type,
+        initial_balance_date='2024-01-01',
+        account_name='Conta Principal',
+        agency='1234',
+        account_number='12345',
+        account_digit='1',
+        is_active=True,
+    )
+
+
+@pytest.fixture
+def _chart_type():
+    return Chartofaccountstype.objects.create(
+        code='T001', description='Despesa', nature='devedora',
+    )
+
+
+@pytest.fixture
+def _chart_class(_chart_type):
+    return Accountingclasstypes.objects.create(
+        code='C001', description='Saídas', account_type=_chart_type,
+    )
+
+
+@pytest.fixture
+def _chart_status():
+    return ChartofaccountsStatus.objects.create(description='Ativa')
+
+
+@pytest.fixture
+def _chart_account(_condo, _chart_type, _chart_class, _chart_status):
+    return ChartOfAccount.objects.create(
+        condominium=_condo,
+        account_code='001.000.000.000',
+        account_name='Conta Teste',
+        account_type=_chart_type,
+        account_level=1,
+        account_class=_chart_class,
+        status=_chart_status,
+        effective_start_date='2024-01-01',
+    )
+
+
+@pytest.fixture
+def _cash_account(_condo, _bank_account, _chart_account):
+    return CashAccount.objects.create(
+        condominium=_condo,
+        bank_account=_bank_account,
+        chart_of_account=_chart_account,
+        is_active=True,
+    )
 
 
 @pytest.fixture
