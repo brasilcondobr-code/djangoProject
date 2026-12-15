@@ -2,7 +2,7 @@ from django.db.models import Sum
 
 from domains.financial.models import (
     Agreement, PaymentSlip, Cash, Collection, Shopping, Loan,
-    NewRelease, Payment, CollectionCredit, Apportionment, Receipt,
+    NewRelease, Apportionment,
     BankTransfer, AccountsPayable, AccountsPayablePayment,
     AccountsReceivable, AccountsReceivableReceipt,
 )
@@ -69,40 +69,6 @@ class FinancialRepository:
             "chartOfAccounts",
             "fund",
         ).order_by("launchDate", "id")
-
-    @staticmethod
-    def get_collection_credits(collection_id):
-        return CollectionCredit.objects.filter(
-            collection_id=collection_id
-        ).select_related(
-            "financialTransaction",
-            "created_by",
-            "updated_by",
-        ).order_by("creditDate", "id")
-
-    @staticmethod
-    def get_collection_payments(collection_id):
-        return Payment.objects.filter(
-            collection_id=collection_id
-        ).select_related(
-            "financialTransaction",
-            "created_by",
-            "updated_by",
-        ).order_by("dateReceived", "id")
-
-    @staticmethod
-    def get_collection_payments_total(collection_id):
-        total = Payment.objects.filter(
-            collection_id=collection_id
-        ).aggregate(total=Sum("amountReceived"))["total"]
-        return total or 0
-
-    @staticmethod
-    def get_collection_credits_total(collection_id):
-        total = CollectionCredit.objects.filter(
-            collection_id=collection_id
-        ).aggregate(total=Sum("amountCredit"))["total"]
-        return total or 0
 
     @staticmethod
     def set_collection_error_status(collection_id, message):
@@ -246,16 +212,8 @@ class FinancialRepository:
         return NewRelease.objects.select_for_update().get(pk=new_release_id)
 
     @staticmethod
-    def get_all_payments():
-        return Payment.objects.all()
-
-    @staticmethod
     def get_all_apportionments():
         return Apportionment.objects.all()
-
-    @staticmethod
-    def get_all_receipts():
-        return Receipt.objects.all()
 
     @staticmethod
     def get_all_bank_transfers():

@@ -8,13 +8,21 @@ from domains.financial.exceptions import (
     CollectionTransitionError,
     CollectionValidationError,
 )
-from domains.financial.models import Collection, NewRelease, Payment
+from domains.financial.models import Collection, NewRelease
 from domains.financial.services import CollectionService
+from domains.administrative.models import ChartOfAccount
+from domains.parameters.models import FinancialTransaction
+
+
+@pytest.fixture(autouse=True)
+def _collection_relations(_chart_account, _financial_transaction):
+    pass
 
 
 def _new_collection(unit, **overrides):
     data = {
         "condominium": unit,
+        "title": "Taxa condominial",
         "scope": date(2026, 5, 1),
         "originalValue": Decimal("1000.00"),
         "discountPercent": Decimal("10.00"),
@@ -23,6 +31,13 @@ def _new_collection(unit, **overrides):
         "chargesPercent": Decimal("0.50"),
         "discountDeadline": date(2026, 5, 10),
         "dueDate": date(2099, 5, 10),
+        "financialOperations": (
+            FinancialTransaction.objects.order_by("id").first()
+        ),
+        "chartOfAccounts": (
+            ChartOfAccount.objects.order_by("id").first()
+        ),
+        "cashAccount": None,
     }
     data.update(overrides)
     return Collection(**data)
@@ -41,15 +56,151 @@ class TestCollectionCreation:
         )
 
         assert result.billingDate == timezone.localdate()
+        assert result.title == "Taxa condominial"
         assert result.status == Collection.Status.TO_BE_WON
         assert result.discountAmount == Decimal("100.00")
-        assert result.fineAmount == Decimal("20.00")
-        assert result.interestAmount == Decimal("10.00")
+        assert result.fineAmount == Decimal("0.00")
+        assert result.interestAmount == Decimal("0.00")
         assert result.chargesAmount == Decimal("5.00")
-        assert result.totalAmount == Decimal("935.00")
-        assert result.balance == Decimal("935.00")
+        assert result.totalAmount == Decimal("905.00")
+        assert result.balance == Decimal("905.00")
         assert result.created_by == _user
         assert result.updated_by == _user
+
+    def test_create_overdue_applies_fine_and_proportional_interest(
+        self, _unit, _user
+    ):
+        collection = _new_collection(
+            _unit,
+            dueDate=timezone.localdate() - timedelta(days=60),
+        )
+
+        result = CollectionService.save_instance(
+            collection, user=_user, is_new=True
+        )
+
+        # 1000 * 2% = 20,00 de multa; 1000 * 1% * (60 / 30) = 20,00.
+        assert result.fineAmount == Decimal("20.00")
+        assert result.interestAmount == Decimal("20.00")
+        assert result.totalAmount == Decimal("945.00")
+        assert result.balance == Decimal("945.00")
+        assert result.status == Collection.Status.EXPIRED
+
+    def test_create_not_due_ignores_fine_and_interest(
+        self, _unit, _user
+    ):
+        collection = _new_collection(_unit, dueDate=timezone.localdate())
+
+        result = CollectionService.save_instance(
+            collection, user=_user, is_new=True
+        )
+
+        assert result.fineAmount == Decimal("0.00")
+        assert result.interestAmount == Decimal("0.00")
+        assert result.totalAmount == Decimal("905.00")
+        assert result.balance == Decimal("905.00")
+        assert result.status == Collection.Status.TO_BE_WON
+
+    def test_create_requires_title(self, _unit, _user):
+        collection = _new_collection(_unit, title="")
+
+        with pytest.raises(CollectionValidationError):
+            CollectionService.save_instance(
+                collection, user=_user, is_new=True
+            )
+
+    def test_create_requires_financial_operations(self, _unit, _user):
+        collection = _new_collection(_unit, financialOperations=None)
+
+        with pytest.raises(CollectionValidationError):
+            CollectionService.save_instance(
+                collection, user=_user, is_new=True
+            )
+
+    def test_create_requires_chart_of_accounts(self, _unit, _user):
+        collection = _new_collection(_unit, chartOfAccounts=None)
+
+        with pytest.raises(CollectionValidationError):
+            CollectionService.save_instance(
+                collection, user=_user, is_new=True
+            )
+
+    def test_create_rejects_chart_of_account_from_other_condominium(
+        self, _unit, _chart_account_other, _user
+    ):
+        collection = _new_collection(
+            _unit, chartOfAccounts=_chart_account_other
+        )
+
+        with pytest.raises(CollectionValidationError):
+            CollectionService.save_instance(
+                collection, user=_user, is_new=True
+            )
+
+    def test_create_persists_financial_relations_and_cash_account(
+        self,
+        _unit,
+        _chart_account,
+        _financial_transaction,
+        _cash_account,
+        _user,
+    ):
+        collection = _new_collection(
+            _unit,
+            chartOfAccounts=_chart_account,
+            financialOperations=_financial_transaction,
+            cashAccount=_cash_account,
+        )
+
+        result = CollectionService.save_instance(
+            collection, user=_user, is_new=True
+        )
+
+        assert result.chartOfAccounts == _chart_account
+        assert result.financialOperations == _financial_transaction
+        assert result.cashAccount == _cash_account
+
+    def test_create_rejects_cash_account_from_other_condominium(
+        self,
+        _unit_other_condo,
+        _chart_account_other,
+        _financial_transaction,
+        _cash_account,
+        _user,
+    ):
+        collection = _new_collection(
+            _unit_other_condo,
+            chartOfAccounts=_chart_account_other,
+            financialOperations=_financial_transaction,
+            cashAccount=_cash_account,
+        )
+
+        with pytest.raises(CollectionValidationError):
+            CollectionService.save_instance(
+                collection, user=_user, is_new=True
+            )
+
+    def test_create_rejects_inactive_cash_account(
+        self,
+        _unit,
+        _chart_account,
+        _financial_transaction,
+        _cash_account,
+        _user,
+    ):
+        _cash_account.is_active = False
+        _cash_account.save(update_fields=["is_active"])
+        collection = _new_collection(
+            _unit,
+            chartOfAccounts=_chart_account,
+            financialOperations=_financial_transaction,
+            cashAccount=_cash_account,
+        )
+
+        with pytest.raises(CollectionValidationError):
+            CollectionService.save_instance(
+                collection, user=_user, is_new=True
+            )
 
     def test_create_marks_expired_when_due_date_is_in_the_past(
         self, _unit, _user
@@ -94,6 +245,30 @@ class TestCollectionCreation:
         assert result.discountAmount == Decimal("10.00")
         assert result.totalAmount == Decimal("90.00")
 
+    def test_explicit_discount_amount_overrides_percent(
+        self, _unit, _user
+    ):
+        collection = _new_collection(
+            _unit,
+            originalValue=Decimal("100.00"),
+            discountPercent=Decimal("10.00"),
+            penaltyPercent=None,
+            feesPercent=None,
+            chargesPercent=None,
+        )
+        collection.discountPercent = Decimal("10.00")
+
+        result = CollectionService.save_instance(
+            collection,
+            user=_user,
+            is_new=True,
+            discount_amount="20,00",
+        )
+
+        assert result.discountPercent is None
+        assert result.discountAmount == Decimal("20.00")
+        assert result.totalAmount == Decimal("80.00")
+
     def test_original_value_is_optional(self, _unit, _user):
         collection = _new_collection(
             _unit,
@@ -136,8 +311,8 @@ class TestCollectionCreation:
         )
 
         assert result.discountAmount == Decimal("100.00")
-        assert result.totalAmount == Decimal("935.00")
-        assert result.balance == Decimal("935.00")
+        assert result.totalAmount == Decimal("905.00")
+        assert result.balance == Decimal("905.00")
         assert result.status == Collection.Status.TO_BE_WON
 
 
@@ -227,45 +402,6 @@ class TestCollectionDeletion:
         with pytest.raises(CollectionTransitionError):
             CollectionService.delete_instance(_collection, user=_user)
 
-    def test_delete_blocked_by_payment(
-        self, _collection, _financial_transaction, _user
-    ):
-        Payment.objects.create(
-            collection=_collection,
-            financialTransaction=_financial_transaction,
-            dateReceived=date(2026, 1, 15),
-            amountReceived=Decimal("100.00"),
-            created_by=_user,
-            updated_by=_user,
-        )
-
-        with pytest.raises(CollectionTransitionError):
-            CollectionService.delete_instance(_collection, user=_user)
-
-    def test_delete_blocked_by_credit(self, _collection, _user):
-        CollectionService.register_credit(
-            _collection,
-            _financial_transaction_fixture(),
-            date(2026, 1, 15),
-            Decimal("100.00"),
-            user=_user,
-        )
-        _collection.refresh_from_db()
-        _collection.status = Collection.Status.TO_BE_WON
-        _collection.save(update_fields=["status"])
-
-        with pytest.raises(CollectionTransitionError):
-            CollectionService.delete_instance(_collection, user=_user)
-
-
-def _financial_transaction_fixture():
-    from domains.parameters.models import FinancialTransaction
-
-    return FinancialTransaction.objects.get_or_create(
-        description="Operação de teste"
-    )[0]
-
-
 @pytest.mark.django_db
 class TestCollectionUpdateAction:
 
@@ -295,6 +431,84 @@ class TestCollectionUpdateAction:
         _collection.refresh_from_db()
         assert _collection.status == Collection.Status.EXPIRED
 
+    def test_update_applies_monthly_late_interest(
+        self, _collection, _user
+    ):
+        _collection.dueDate = timezone.localdate() - timedelta(days=60)
+        _collection.save(update_fields=["dueDate"])
+
+        CollectionService.update_collections([_collection.pk], user=_user)
+
+        _collection.refresh_from_db()
+        # 1000 * 2% = 20,00 de multa; 1000 * 1% * (60 / 30) = 20,00.
+        assert _collection.fineAmount == Decimal("20.00")
+        assert _collection.interestAmount == Decimal("20.00")
+        assert _collection.totalAmount == Decimal("945.00")
+        assert _collection.balance == Decimal("945.00")
+        assert _collection.status == Collection.Status.EXPIRED
+
+    def test_update_interest_is_not_accumulated(self, _collection, _user):
+        _collection.dueDate = timezone.localdate() - timedelta(days=60)
+        _collection.save(update_fields=["dueDate"])
+
+        CollectionService.update_collections([_collection.pk], user=_user)
+        CollectionService.update_collections([_collection.pk], user=_user)
+
+        _collection.refresh_from_db()
+        assert _collection.fineAmount == Decimal("20.00")
+        assert _collection.interestAmount == Decimal("20.00")
+        assert _collection.totalAmount == Decimal("945.00")
+
+    def test_update_without_late_days_has_no_fine_or_interest(
+        self, _collection, _user
+    ):
+        CollectionService.update_collections([_collection.pk], user=_user)
+
+        _collection.refresh_from_db()
+        assert _collection.fineAmount == Decimal("0.00")
+        assert _collection.interestAmount == Decimal("0.00")
+        assert _collection.totalAmount == Decimal("905.00")
+        assert _collection.balance == Decimal("905.00")
+
+    def test_update_before_due_date_zeroes_stored_fine_and_interest(
+        self, _collection, _user
+    ):
+        _collection.fineAmount = Decimal("20.00")
+        _collection.interestAmount = Decimal("10.00")
+        _collection.totalAmount = Decimal("935.00")
+        _collection.balance = Decimal("935.00")
+        _collection.save(
+            update_fields=[
+                "fineAmount",
+                "interestAmount",
+                "totalAmount",
+                "balance",
+            ]
+        )
+
+        CollectionService.update_collections([_collection.pk], user=_user)
+
+        _collection.refresh_from_db()
+        assert _collection.fineAmount == Decimal("0.00")
+        assert _collection.interestAmount == Decimal("0.00")
+        assert _collection.totalAmount == Decimal("905.00")
+        assert _collection.balance == Decimal("905.00")
+        assert _collection.status == Collection.Status.TO_BE_WON
+
+    def test_update_without_fees_percent_has_no_interest(
+        self, _collection, _user
+    ):
+        _collection.dueDate = timezone.localdate() - timedelta(days=30)
+        _collection.feesPercent = None
+        _collection.save(update_fields=["dueDate", "feesPercent"])
+
+        CollectionService.update_collections([_collection.pk], user=_user)
+
+        _collection.refresh_from_db()
+        assert _collection.fineAmount == Decimal("20.00")
+        assert _collection.interestAmount is None
+        assert _collection.totalAmount == Decimal("925.00")
+
     def test_update_rejects_inactive(self, _collection, _user):
         _collection.is_active = False
         _collection.save(update_fields=["is_active"])
@@ -315,191 +529,40 @@ class TestCollectionUpdateAction:
         _collection.refresh_from_db()
         assert _collection.errorStatus == ""
 
+    def test_update_preserves_fixed_discount_amount(
+        self, _unit, _user
+    ):
+        collection = _new_collection(
+            _unit,
+            originalValue=Decimal("100.00"),
+            discountPercent=None,
+            penaltyPercent=None,
+            feesPercent=None,
+            chargesPercent=None,
+        )
+        CollectionService.save_instance(
+            collection,
+            user=_user,
+            is_new=True,
+            discount_amount="15,00",
+        )
+
+        results = CollectionService.update_collections(
+            [collection.pk], user=_user
+        )
+
+        assert results[0]["success"] is True
+        collection.refresh_from_db()
+        assert collection.discountPercent is None
+        assert collection.discountAmount == Decimal("15.00")
+        assert collection.totalAmount == Decimal("85.00")
+        assert collection.balance == Decimal("85.00")
+
     def test_missing_record_is_reported(self, _user):
         results = CollectionService.update_collections([999999], user=_user)
 
         assert results[0]["success"] is False
         assert "não encontrada" in results[0]["reason"]
-
-
-@pytest.mark.django_db
-class TestCollectionPayments:
-
-    def test_partial_then_full_payment(
-        self, _collection, _financial_transaction, _user
-    ):
-        CollectionService.register_payment(
-            _collection,
-            _financial_transaction,
-            date(2026, 1, 20),
-            Decimal("400.00"),
-            user=_user,
-        )
-
-        _collection.refresh_from_db()
-        assert _collection.balance == Decimal("535.00")
-        assert _collection.status == Collection.Status.PARTIAL
-
-        CollectionService.register_payment(
-            _collection,
-            _financial_transaction,
-            date(2026, 1, 21),
-            Decimal("535.00"),
-            user=_user,
-        )
-
-        _collection.refresh_from_db()
-        assert _collection.balance == Decimal("0.00")
-        assert _collection.status == Collection.Status.PAID
-        assert Payment.objects.filter(collection=_collection).count() == 2
-
-    def test_payment_above_balance_is_rejected(
-        self, _collection, _financial_transaction, _user
-    ):
-        with pytest.raises(CollectionValidationError):
-            CollectionService.register_payment(
-                _collection,
-                _financial_transaction,
-                date(2026, 1, 20),
-                Decimal("935.01"),
-                user=_user,
-            )
-
-        assert not Payment.objects.filter(collection=_collection).exists()
-
-    def test_payment_on_paid_collection_is_rejected(
-        self, _paid_collection, _financial_transaction, _user
-    ):
-        with pytest.raises(CollectionTransitionError):
-            CollectionService.register_payment(
-                _paid_collection,
-                _financial_transaction,
-                date(2026, 4, 20),
-                Decimal("10.00"),
-                user=_user,
-            )
-
-    def test_payment_on_inactive_collection_is_rejected(
-        self, _collection, _financial_transaction, _user
-    ):
-        _collection.is_active = False
-        _collection.save(update_fields=["is_active"])
-
-        with pytest.raises(CollectionTransitionError):
-            CollectionService.register_payment(
-                _collection,
-                _financial_transaction,
-                date(2026, 1, 20),
-                Decimal("10.00"),
-                user=_user,
-            )
-
-    def test_payment_requires_active_financial_transaction(
-        self, _collection, _financial_transaction, _user
-    ):
-        _financial_transaction.is_active = False
-        _financial_transaction.save(update_fields=["is_active"])
-
-        with pytest.raises(CollectionValidationError):
-            CollectionService.register_payment(
-                _collection,
-                _financial_transaction,
-                date(2026, 1, 20),
-                Decimal("10.00"),
-                user=_user,
-            )
-
-    def test_expired_collection_accepts_payment(
-        self, _expired_collection, _financial_transaction, _user
-    ):
-        CollectionService.register_payment(
-            _expired_collection,
-            _financial_transaction,
-            date(2026, 2, 20),
-            Decimal("40.00"),
-            user=_user,
-        )
-
-        _expired_collection.refresh_from_db()
-        assert _expired_collection.status == Collection.Status.PARTIAL
-        assert _expired_collection.balance == Decimal("60.00")
-
-
-@pytest.mark.django_db
-class TestCollectionCredits:
-
-    def test_credit_reduces_balance_and_marks_partial(
-        self, _collection, _financial_transaction, _user
-    ):
-        CollectionService.register_credit(
-            _collection,
-            _financial_transaction,
-            date(2026, 1, 20),
-            Decimal("100.00"),
-            user=_user,
-        )
-
-        _collection.refresh_from_db()
-        assert _collection.balance == Decimal("835.00")
-        assert _collection.status == Collection.Status.PARTIAL
-
-    def test_credit_can_mark_collection_as_paid(
-        self, _collection, _financial_transaction, _user
-    ):
-        CollectionService.register_credit(
-            _collection,
-            _financial_transaction,
-            date(2026, 1, 20),
-            Decimal("935.00"),
-            user=_user,
-        )
-
-        _collection.refresh_from_db()
-        assert _collection.balance == Decimal("0.00")
-        assert _collection.status == Collection.Status.PAID
-
-    def test_credit_above_balance_is_rejected(
-        self, _collection, _financial_transaction, _user
-    ):
-        with pytest.raises(CollectionValidationError):
-            CollectionService.register_credit(
-                _collection,
-                _financial_transaction,
-                date(2026, 1, 20),
-                Decimal("935.01"),
-                user=_user,
-            )
-
-    def test_recalculate_uses_payments_and_credits(
-        self, _collection_credit, _user
-    ):
-        result = CollectionService.recalculate(
-            _collection_credit.collection, user=_user
-        )
-
-        assert result.balance == Decimal("835.00")
-        assert result.status == Collection.Status.PARTIAL
-        assert result.errorStatus == ""
-
-    def test_credit_and_payment_share_the_balance(
-        self, _collection, _financial_transaction, _user
-    ):
-        CollectionService.register_credit(
-            _collection,
-            _financial_transaction,
-            date(2026, 1, 20),
-            Decimal("400.00"),
-            user=_user,
-        )
-
-        with pytest.raises(CollectionValidationError):
-            CollectionService.register_payment(
-                _collection,
-                _financial_transaction,
-                date(2026, 1, 21),
-                Decimal("536.00"),
-                user=_user,
-            )
 
 
 @pytest.mark.django_db
@@ -565,10 +628,16 @@ class TestCollectionComposition:
     ):
         other = Collection.objects.create(
             condominium=_unit,
+            title="Outra cobrança",
             billingDate=date(2026, 7, 5),
             scope=date(2026, 7, 1),
             discountDeadline=date(2026, 7, 10),
             dueDate=date(2099, 7, 10),
+            financialOperations=(
+                FinancialTransaction.objects.order_by("id").first()
+            ),
+            chartOfAccounts=ChartOfAccount.objects.order_by("id").first(),
+            cashAccount=None,
             created_by=_user,
             updated_by=_user,
         )

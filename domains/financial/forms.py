@@ -1,6 +1,6 @@
 import re
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from django import forms
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -30,7 +30,6 @@ from domains.financial.models import (
     AccountsReceivableReceiptAttachment,
     Cash,
     Collection,
-    CollectionCredit,
     NewRelease,
 )
 from domains.financial.repositories import FinancialRepository
@@ -425,6 +424,447 @@ class NewReleaseForm(forms.ModelForm):
         return cleaned_data
 
 
+class NewReleaseBillingForm(forms.Form):
+    """Formulário da ação Gerar Cobrança (página intermediária).
+
+    O título e o valor do desconto pertencem à ação e são validados no
+    servidor. Os demais valores derivados são apenas de prévia, ficam
+    desabilitados e nunca são usados como fonte de verdade. O serviço
+    recalcula percentuais, valores, total, saldo e status no servidor.
+    """
+
+    TITLE_MAX_LENGTH = 255
+    PREVIEW_FIELDS = (
+        "fineAmount",
+        "interestAmount",
+        "chargesAmount",
+        "totalAmount",
+    )
+
+    title = forms.CharField(
+        label="Título",
+        required=True,
+        max_length=TITLE_MAX_LENGTH,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "maxlength": str(TITLE_MAX_LENGTH),
+                "placeholder": "Ex.: Taxa condominial",
+            }
+        ),
+        help_text="Informe o título que será utilizado na cobrança gerada.",
+        error_messages={
+            "required": "Informe o título da cobrança.",
+            "max_length": "O título deve ter no máximo 255 caracteres.",
+        },
+    )
+    originalValue = forms.CharField(
+        label="Valor original (soma dos lançamentos)",
+        required=False,
+        disabled=True,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "data-billing-preview": "originalValue",
+            }
+        ),
+    )
+    discountPercent = forms.CharField(
+        label="% Desconto",
+        required=False,
+        max_length=8,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "placeholder": "0,00",
+                "inputmode": "decimal",
+                "autocomplete": "off",
+            }
+        ),
+        help_text="Percentual entre 0 e 100. Vazio equivale a 0,00.",
+    )
+    discountAmount = forms.CharField(
+        label="Valor do desconto",
+        required=False,
+        max_length=20,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "placeholder": "0,00",
+                "inputmode": "decimal",
+                "autocomplete": "off",
+            }
+        ),
+        help_text=(
+            "Opcional. Se informado, prevalece sobre o percentual de "
+            "desconto."
+        ),
+    )
+    penaltyPercent = forms.CharField(
+        label="% Multa",
+        required=False,
+        max_length=8,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "placeholder": "0,00",
+                "inputmode": "decimal",
+                "autocomplete": "off",
+            }
+        ),
+        help_text="Percentual entre 0 e 100. Vazio equivale a 0,00.",
+    )
+    fineAmount = forms.CharField(
+        label="Valor da multa",
+        required=False,
+        disabled=True,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "data-billing-preview": "fineAmount",
+            }
+        ),
+        help_text="Calculado automaticamente pelo servidor.",
+    )
+    feesPercent = forms.CharField(
+        label="% Juros/Mês",
+        required=False,
+        max_length=8,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "placeholder": "0,00",
+                "inputmode": "decimal",
+                "autocomplete": "off",
+            }
+        ),
+        help_text=(
+            "Percentual mensal entre 0 e 100, aplicado após o vencimento em "
+            "juros simples proporcionais a 30 dias. Vazio equivale a 0,00."
+        ),
+    )
+    interestAmount = forms.CharField(
+        label="Valor dos juros",
+        required=False,
+        disabled=True,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "data-billing-preview": "interestAmount",
+            }
+        ),
+        help_text="Calculado automaticamente pelo servidor.",
+    )
+    chargesPercent = forms.CharField(
+        label="% Encargos",
+        required=False,
+        max_length=8,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "placeholder": "0,00",
+                "inputmode": "decimal",
+                "autocomplete": "off",
+            }
+        ),
+        help_text="Percentual entre 0 e 100. Vazio equivale a 0,00.",
+    )
+    chargesAmount = forms.CharField(
+        label="Valor dos encargos",
+        required=False,
+        disabled=True,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "data-billing-preview": "chargesAmount",
+            }
+        ),
+        help_text="Calculado automaticamente pelo servidor.",
+    )
+    totalAmount = forms.CharField(
+        label="Valor total",
+        required=False,
+        disabled=True,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "data-billing-preview": "totalAmount",
+            }
+        ),
+        help_text="Calculado automaticamente pelo servidor.",
+    )
+    dueDate = forms.DateField(
+        label="Data de vencimento",
+        required=False,
+        widget=ISODateInput(attrs={"class": "form-control"}),
+        help_text=(
+            "Se não informada, será usada a maior data de lançamento do "
+            "grupo."
+        ),
+        error_messages={
+            "invalid": "Informe uma data de vencimento válida.",
+        },
+    )
+    discountDeadline = forms.DateField(
+        label="Data limite para desconto",
+        required=False,
+        widget=ISODateInput(attrs={"class": "form-control"}),
+        help_text=(
+            "Se não informada, será usada a data de vencimento. O desconto "
+            "é sempre aplicado conforme regra de domínio."
+        ),
+        error_messages={
+            "invalid": "Informe uma data limite para desconto válida.",
+        },
+    )
+    financialOperations = forms.ModelChoiceField(
+        label="Operação financeira",
+        queryset=FinancialTransaction.objects.none(),
+        required=False,
+        empty_label="---------",
+        widget=forms.Select(attrs={"class": "form-control"}),
+        help_text=(
+            "Se não informada, será usada a primeira operação financeira "
+            "ativa."
+        ),
+        error_messages={
+            "invalid_choice": "Selecione uma operação financeira válida.",
+        },
+    )
+    chartOfAccounts = forms.ModelChoiceField(
+        label="Plano de contas",
+        queryset=ChartOfAccount.objects.none(),
+        required=False,
+        empty_label="---------",
+        widget=forms.Select(attrs={"class": "form-control"}),
+        help_text=(
+            "Se não informado, será usado o plano de contas dos lançamentos "
+            "do grupo."
+        ),
+        error_messages={
+            "invalid_choice": "Selecione um plano de contas válido.",
+        },
+    )
+    cashAccount = forms.ModelChoiceField(
+        label="Conta de caixa",
+        queryset=CashAccount.objects.none(),
+        required=False,
+        empty_label="---------",
+        widget=forms.Select(attrs={"class": "form-control"}),
+        help_text=(
+            "Selecione uma conta caixa ativa do condomínio, se aplicável."
+        ),
+        error_messages={
+            "invalid_choice": "Selecione uma conta de caixa válida.",
+        },
+    )
+
+    def __init__(self, *args, releases=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.releases = list(releases or [])
+        self.fields["financialOperations"].queryset = (
+            FinancialTransaction.objects.filter(is_active=True).order_by(
+                "description", "id"
+            )
+        )
+        self.fields["chartOfAccounts"].queryset = (
+            ChartOfAccount.objects.select_related("condominium").all()
+        )
+        self.fields["cashAccount"].queryset = (
+            CashAccount.objects.filter(is_active=True)
+            .select_related("condominium")
+            .all()
+        )
+        self.original_total = self._selected_total()
+        if not self.is_bound:
+            self._set_initial_values()
+        self._set_preview_initial()
+
+    def _selected_total(self):
+        if not self.releases:
+            return None
+        total = sum(
+            (
+                Decimal(release.value)
+                for release in self.releases
+                if release.value is not None
+            ),
+            Decimal("0.00"),
+        )
+        return total.quantize(
+            CollectionService.QUANT,
+            rounding=ROUND_HALF_UP,
+        )
+
+    def _set_initial_values(self):
+        def set_default(field_name, value):
+            if value in (None, ""):
+                return
+            if self.initial.get(field_name) in (None, ""):
+                self.initial[field_name] = value
+
+        dates = [
+            release.launchDate
+            for release in self.releases
+            if release.launchDate
+        ]
+        if dates:
+            due_date = max(dates)
+            set_default("dueDate", due_date)
+            set_default("discountDeadline", due_date)
+
+        operation = (
+            FinancialTransaction.objects.filter(is_active=True)
+            .order_by("id")
+            .first()
+        )
+        if operation is not None:
+            set_default("financialOperations", operation.pk)
+
+        chart_ids = {
+            release.chartOfAccounts_id
+            for release in self.releases
+            if release.chartOfAccounts_id
+        }
+        if len(chart_ids) == 1:
+            set_default("chartOfAccounts", next(iter(chart_ids)))
+
+    def _set_preview_initial(self):
+        source = self.data if self.is_bound else self.initial
+        percents = {}
+        percent_labels = {
+            "discountPercent": "% desconto",
+            "penaltyPercent": "% multa",
+            "feesPercent": "% juros/mês",
+            "chargesPercent": "% encargos",
+        }
+        for field_name, label in percent_labels.items():
+            try:
+                percents[field_name] = CollectionService.parse_percent(
+                    source.get(field_name),
+                    label=label,
+                )
+            except CollectionValidationError:
+                percents[field_name] = None
+
+        raw_due_date = source.get("dueDate")
+        if isinstance(raw_due_date, datetime):
+            due_date = raw_due_date.date()
+        elif isinstance(raw_due_date, date):
+            due_date = raw_due_date
+        elif isinstance(raw_due_date, str) and raw_due_date.strip():
+            raw_due_date = raw_due_date.strip()
+            try:
+                due_date = date.fromisoformat(raw_due_date)
+            except ValueError:
+                try:
+                    due_date = datetime.strptime(
+                        raw_due_date, "%d/%m/%Y"
+                    ).date()
+                except ValueError:
+                    due_date = None
+        else:
+            due_date = None
+
+        raw_discount_amount = source.get("discountAmount")
+        try:
+            discount_amount = CollectionService.parse_discount_amount(
+                raw_discount_amount
+            )
+        except CollectionValidationError:
+            discount_amount = None
+            discount_amount_invalid = True
+        else:
+            discount_amount_invalid = (
+                discount_amount is not None
+                and self.original_total is not None
+                and discount_amount > self.original_total
+            )
+
+        if self.original_total is None or self.original_total <= 0:
+            self.fields["originalValue"].initial = ""
+            for field_name in self.PREVIEW_FIELDS:
+                self.fields[field_name].initial = ""
+            return
+
+        self.fields["originalValue"].initial = number_format(
+            self.original_total,
+            2,
+            force_grouping=True,
+        )
+        if discount_amount_invalid:
+            for field_name in self.PREVIEW_FIELDS:
+                self.fields[field_name].initial = ""
+            return
+
+        try:
+            amounts = CollectionService.calculate_amounts(
+                self.original_total,
+                discount_percent=percents["discountPercent"],
+                penalty_percent=percents["penaltyPercent"],
+                fees_percent=percents["feesPercent"],
+                charges_percent=percents["chargesPercent"],
+                due_date=due_date,
+                discount_amount=discount_amount,
+            )
+        except CollectionValidationError:
+            for field_name in self.PREVIEW_FIELDS:
+                self.fields[field_name].initial = ""
+            return
+        for field_name in self.PREVIEW_FIELDS:
+            value = amounts.get(field_name)
+            if value is None:
+                value = CollectionService.ZERO
+            self.fields[field_name].initial = number_format(
+                value,
+                2,
+                force_grouping=True,
+            )
+
+    def _clean_percent(self, field_name, label):
+        try:
+            return CollectionService.parse_percent(
+                self.cleaned_data.get(field_name),
+                label=label,
+            )
+        except CollectionValidationError as exc:
+            raise forms.ValidationError(str(exc))
+
+    def clean_title(self):
+        return (self.cleaned_data.get("title") or "").strip()
+
+    def clean_discountAmount(self):
+        try:
+            value = CollectionService.parse_discount_amount(
+                self.cleaned_data.get("discountAmount")
+            )
+        except CollectionValidationError as exc:
+            raise forms.ValidationError(str(exc))
+
+        if (
+            value is not None
+            and self.original_total is not None
+            and value > self.original_total
+        ):
+            raise forms.ValidationError(
+                "O valor do desconto não pode ser maior que o valor "
+                "original."
+            )
+        return value
+
+    def clean_discountPercent(self):
+        return self._clean_percent("discountPercent", "% desconto")
+
+    def clean_penaltyPercent(self):
+        return self._clean_percent("penaltyPercent", "% multa")
+
+    def clean_feesPercent(self):
+        return self._clean_percent("feesPercent", "% juros/mês")
+
+    def clean_chargesPercent(self):
+        return self._clean_percent("chargesPercent", "% encargos")
+
+
 class CashForm(forms.ModelForm):
     """Formulário do módulo 03. Caixa."""
 
@@ -690,7 +1130,7 @@ class CollectionForm(forms.ModelForm):
     )
 
     feesPercent = forms.CharField(
-        label="% Juros",
+        label="% Juros/Mês",
         required=False,
         max_length=8,
         widget=forms.TextInput(
@@ -701,7 +1141,10 @@ class CollectionForm(forms.ModelForm):
                 "autocomplete": "off",
             }
         ),
-        help_text="Percentual entre 0 e 100.",
+        help_text=(
+            "Percentual mensal aplicado após o vencimento, em juros simples "
+            "proporcionais a um mês comercial de 30 dias."
+        ),
     )
 
     chargesPercent = forms.CharField(
@@ -723,28 +1166,50 @@ class CollectionForm(forms.ModelForm):
         model = Collection
         fields = (
             "condominium",
+            "title",
             "scope",
             "originalValue",
             "discountPercent",
+            "discountDeadline",
             "penaltyPercent",
             "feesPercent",
             "chargesPercent",
-            "discountDeadline",
             "dueDate",
+            "financialOperations",
+            "chartOfAccounts",
+            "cashAccount",
             "is_active",
         )
         widgets = {
             "condominium": forms.Select(attrs={"class": "form-control"}),
+            "title": forms.TextInput(
+                attrs={
+                    "class": "form-control",
+                    "maxlength": "255",
+                    "placeholder": "Ex.: Taxa condominial",
+                }
+            ),
             "discountDeadline": ISODateInput(attrs={"class": "form-control"}),
             "dueDate": ISODateInput(attrs={"class": "form-control"}),
+            "financialOperations": forms.Select(
+                attrs={"class": "form-control"}
+            ),
+            "chartOfAccounts": forms.Select(
+                attrs={"class": "form-control"}
+            ),
+            "cashAccount": forms.Select(attrs={"class": "form-control"}),
             "is_active": forms.CheckboxInput(
                 attrs={"class": "form-check-input"}
             ),
         }
         labels = {
             "condominium": "Condomínio/Unidade",
+            "title": "Título",
             "discountDeadline": "Data limite para desconto",
             "dueDate": "Data de vencimento",
+            "financialOperations": "Operações Financeiras",
+            "chartOfAccounts": "Plano de Contas",
+            "cashAccount": "Conta de Caixa",
             "is_active": "Ativo",
         }
         help_texts = {
@@ -753,12 +1218,25 @@ class CollectionForm(forms.ModelForm):
                 "Informe a data limite para aplicação do desconto."
             ),
             "dueDate": "Informe a data de vencimento da cobrança.",
+            "financialOperations": (
+                "Selecione a operação financeira da cobrança."
+            ),
+            "chartOfAccounts": (
+                "Selecione o plano de contas da cobrança."
+            ),
+            "cashAccount": (
+                "Selecione a conta caixa do condomínio, se aplicável."
+            ),
             "is_active": "Indica se a cobrança está ativa.",
         }
         error_messages = {
             "condominium": {
                 "required": "Selecione a unidade da cobrança.",
                 "invalid_choice": "Selecione uma unidade válida.",
+            },
+            "title": {
+                "required": "Informe o título.",
+                "max_length": "O título deve ter no máximo 255 caracteres.",
             },
             "discountDeadline": {
                 "required": "Informe a data limite para desconto.",
@@ -768,10 +1246,26 @@ class CollectionForm(forms.ModelForm):
                 "required": "Informe a data de vencimento.",
                 "invalid": "Informe uma data válida.",
             },
+            "financialOperations": {
+                "required": "Selecione a operação financeira.",
+                "invalid_choice": "Selecione uma operação financeira válida.",
+            },
+            "chartOfAccounts": {
+                "required": "Selecione o plano de contas.",
+                "invalid_choice": "Selecione um plano de contas válido.",
+            },
+            "cashAccount": {
+                "invalid_choice": "Selecione uma conta de caixa válida.",
+            },
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+
+        if "cashAccount" in self.fields:
+            self.fields["cashAccount"].queryset = (
+                CashAccount.objects.select_related("condominium").all()
+            )
 
         today = timezone.localdate()
         if (
@@ -846,7 +1340,7 @@ class CollectionForm(forms.ModelForm):
         return self._clean_percent("penaltyPercent", "% multa")
 
     def clean_feesPercent(self):
-        return self._clean_percent("feesPercent", "% juros")
+        return self._clean_percent("feesPercent", "% juros/mês")
 
     def clean_chargesPercent(self):
         return self._clean_percent("chargesPercent", "% encargos")
@@ -856,6 +1350,37 @@ class CollectionForm(forms.ModelForm):
         unit = cleaned_data.get("condominium")
         scope = cleaned_data.get("scope")
         due_date = cleaned_data.get("dueDate")
+        chart_of_accounts = cleaned_data.get("chartOfAccounts")
+        cash_account = cleaned_data.get("cashAccount")
+
+        if (
+            unit
+            and chart_of_accounts
+            and chart_of_accounts.condominium_id
+            != unit.condominium_id
+        ):
+            self.add_error(
+                "chartOfAccounts",
+                "O plano de contas deve pertencer ao condomínio da unidade "
+                "selecionada.",
+            )
+
+        if (
+            unit
+            and cash_account
+            and cash_account.condominium_id != unit.condominium_id
+        ):
+            self.add_error(
+                "cashAccount",
+                "A conta de caixa deve pertencer ao condomínio da unidade "
+                "selecionada.",
+            )
+
+        if cash_account and not cash_account.is_active:
+            self.add_error(
+                "cashAccount",
+                "Selecione uma conta de caixa ativa.",
+            )
 
         billing_date = (
             self.instance.billingDate
@@ -910,269 +1435,16 @@ class CollectionForm(forms.ModelForm):
             penalty_percent=cleaned_data.get("penaltyPercent"),
             fees_percent=cleaned_data.get("feesPercent"),
             charges_percent=cleaned_data.get("chargesPercent"),
+            due_date=cleaned_data.get("dueDate"),
         )
 
         for field, value in amounts.items():
             setattr(self.instance, field, value)
 
-        received = (
-            CollectionService.received_total(self.instance.pk)
-            if self.instance.pk
-            else CollectionService.ZERO
-        )
         self.instance.balance = CollectionService.calculate_balance(
             amounts["totalAmount"],
-            received,
+            0,
         )
-
-
-class CollectionPaymentForm(forms.Form):
-    """Formulário da ação Pagamento (página intermediária)."""
-
-    collection = forms.ModelChoiceField(
-        label="Cobrança",
-        queryset=Collection.objects.none(),
-        widget=forms.Select(attrs={"class": "form-control"}),
-    )
-    financialTransaction = forms.ModelChoiceField(
-        label="Operação financeira",
-        queryset=FinancialTransaction.objects.filter(is_active=True),
-        widget=forms.Select(attrs={"class": "form-control"}),
-    )
-    dateReceived = forms.DateField(
-        label="Data de recebimento",
-        widget=ISODateInput(attrs={"class": "form-control"}),
-    )
-    amountReceived = forms.CharField(
-        label="Valor recebido",
-        max_length=20,
-        widget=forms.TextInput(
-            attrs={
-                "class": "form-control mask-currency",
-                "placeholder": "0,00",
-                "inputmode": "decimal",
-                "autocomplete": "off",
-            }
-        ),
-    )
-
-    def __init__(self, *args, collections=None, **kwargs):
-        super().__init__(*args, **kwargs)
-        if collections is not None:
-            self.fields["collection"].queryset = collections
-        if not self.is_bound and not self.initial.get("dateReceived"):
-            self.initial["dateReceived"] = timezone.localdate()
-
-    def clean_amountReceived(self):
-        try:
-            return CollectionService.parse_money(
-                self.cleaned_data.get("amountReceived"),
-                label="valor recebido",
-                required=True,
-            )
-        except CollectionValidationError as exc:
-            raise forms.ValidationError(str(exc))
-
-    def clean(self):
-        cleaned_data = super().clean()
-        collection = cleaned_data.get("collection")
-        amount = cleaned_data.get("amountReceived")
-
-        if collection is not None and amount is not None:
-            available = CollectionService.available_balance(collection)
-            if amount > available:
-                self.add_error(
-                    "amountReceived",
-                    "O valor recebido excede o saldo disponível de "
-                    f"R$ {available:.2f}.",
-                )
-
-        return cleaned_data
-
-
-class CollectionCreditForm(forms.ModelForm):
-    """Formulário do inline de créditos da cobrança."""
-
-    amountCredit = forms.CharField(
-        label="Valor do crédito",
-        required=False,
-        max_length=20,
-        widget=forms.TextInput(
-            attrs={
-                "class": "form-control mask-currency",
-                "placeholder": "0,00",
-                "inputmode": "decimal",
-                "autocomplete": "off",
-            }
-        ),
-    )
-
-    class Meta:
-        model = CollectionCredit
-        fields = ("financialTransaction", "creditDate", "amountCredit")
-        widgets = {
-            "financialTransaction": forms.Select(
-                attrs={"class": "form-control"}
-            ),
-            "creditDate": ISODateInput(attrs={"class": "form-control"}),
-        }
-        labels = {
-            "financialTransaction": "Operação financeira",
-            "creditDate": "Data do crédito",
-            "amountCredit": "Valor do crédito",
-        }
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        transactions = FinancialTransaction.objects.filter(is_active=True)
-        if (
-            self.instance
-            and self.instance.pk
-            and self.instance.financialTransaction_id
-        ):
-            transactions = FinancialTransaction.objects.filter(
-                Q(is_active=True)
-                | Q(pk=self.instance.financialTransaction_id)
-            )
-        self.fields["financialTransaction"].queryset = transactions
-        # A cobrança pode ser lançada antes do crédito/pagamento existir.
-        # Os campos só são exigidos quando a linha é efetivamente preenchida.
-        self.fields["financialTransaction"].required = False
-        if not self.is_bound:
-            if not self.initial.get("creditDate"):
-                self.initial["creditDate"] = timezone.localdate()
-            if (
-                self.instance
-                and self.instance.pk
-                and self.instance.amountCredit is not None
-            ):
-                self.initial["amountCredit"] = number_format(
-                    self.instance.amountCredit,
-                    2,
-                    force_grouping=True,
-                )
-
-    def has_changed(self):
-        """Considera vazia a linha sem operação e sem valor.
-
-        A data do crédito já vem preenchida com a data atual, então uma
-        linha intocada não pode ser tratada como preenchida apenas por
-        causa dela.
-        """
-        if not super().has_changed():
-            return False
-
-        return bool(
-            self.data.get(self.add_prefix("financialTransaction"))
-            or self.data.get(self.add_prefix("amountCredit"))
-        )
-
-    def clean_amountCredit(self):
-        try:
-            return CollectionService.parse_money(
-                self.cleaned_data.get("amountCredit"),
-                label="valor do crédito",
-                required=False,
-            )
-        except CollectionValidationError as exc:
-            raise forms.ValidationError(str(exc))
-
-    def clean(self):
-        cleaned_data = super().clean()
-
-        operation = cleaned_data.get("financialTransaction")
-        amount = cleaned_data.get("amountCredit")
-        credit_date = cleaned_data.get("creditDate")
-
-        if operation is None and amount is None:
-            # Linha não preenchida: o crédito será registrado depois do
-            # lançamento da cobrança.
-            return cleaned_data
-
-        if operation is None and "financialTransaction" not in self.errors:
-            self.add_error(
-                "financialTransaction",
-                "Selecione a operação financeira do crédito.",
-            )
-        if amount is None and "amountCredit" not in self.errors:
-            self.add_error(
-                "amountCredit",
-                "Informe o valor do crédito.",
-            )
-        if credit_date is None and "creditDate" not in self.errors:
-            self.add_error(
-                "creditDate",
-                "Informe a data do crédito.",
-            )
-
-        return cleaned_data
-
-
-class CollectionCreditFormSet(forms.BaseInlineFormSet):
-    """Valida a soma dos créditos contra o saldo antes de persistir."""
-
-    def clean(self):
-        super().clean()
-        if any(self.errors):
-            return
-
-        collection = self.instance
-        if not collection:
-            return
-
-        total_credits = CollectionService.ZERO
-        for form in self.forms:
-            if not form.cleaned_data:
-                continue
-            if form.cleaned_data.get("DELETE"):
-                continue
-            amount = form.cleaned_data.get("amountCredit")
-            if amount:
-                total_credits += amount
-
-        if total_credits <= 0:
-            return
-
-        total_amount = collection.totalAmount
-        if collection.originalValue is not None:
-            # O formulário principal pode ter alterado os valores; nesse
-            # caso o total em memória ainda é o persistido. Recalcula para
-            # validar os créditos contra o total efetivamente submetido.
-            try:
-                amounts = CollectionService.calculate_amounts(
-                    CollectionService.parse_money(
-                        collection.originalValue,
-                        label="valor original",
-                    ),
-                    discount_percent=collection.discountPercent,
-                    penalty_percent=collection.penaltyPercent,
-                    fees_percent=collection.feesPercent,
-                    charges_percent=collection.chargesPercent,
-                )
-            except CollectionValidationError:
-                return
-            total_amount = amounts["totalAmount"]
-        else:
-            total_amount = None
-
-        if total_amount is None:
-            raise forms.ValidationError(
-                "A cobrança não possui valor total para receber créditos."
-            )
-
-        payments_total = Decimal(
-            FinancialRepository.get_collection_payments_total(
-                collection.pk
-            )
-            or 0
-        ) if collection.pk else CollectionService.ZERO
-        available = Decimal(total_amount) - payments_total
-
-        if total_credits > available:
-            raise forms.ValidationError(
-                "A soma dos créditos excede o saldo disponível de "
-                f"R$ {max(available, CollectionService.ZERO):.2f}."
-            )
 
 
 class AccountsPayableForm(forms.ModelForm):

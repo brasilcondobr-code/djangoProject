@@ -36,6 +36,27 @@
         return $element;
     }
 
+    function parseDueDate() {
+        var text = String($("#id_dueDate").val() || "").trim();
+        if (!text) {
+            return null;
+        }
+        var parts = text.split("-");
+        if (parts.length !== 3) {
+            return null;
+        }
+        var parsed = new Date(
+            parseInt(parts[0], 10),
+            parseInt(parts[1], 10) - 1,
+            parseInt(parts[2], 10)
+        );
+        if (isNaN(parsed.getTime())) {
+            return null;
+        }
+        parsed.setHours(0, 0, 0, 0);
+        return parsed;
+    }
+
     function updatePreview() {
         var $originalInput = $("#id_originalValue");
         // Em páginas somente leitura não há input; preserva os valores
@@ -55,6 +76,14 @@
             return;
         }
 
+        var dueDate = parseDueDate();
+        var today = new Date();
+        today.setHours(0, 0, 0, 0);
+        var overdue = dueDate !== null && dueDate < today;
+        var daysLate = overdue
+            ? Math.floor((today - dueDate) / 86400000)
+            : 0;
+
         var percents = {
             discountAmount: parseDecimal($("#id_discountPercent").val()),
             fineAmount: parseDecimal($("#id_penaltyPercent").val()),
@@ -66,7 +95,20 @@
         var total = original;
         Object.keys(percents).forEach(function (field) {
             var percent = percents[field];
-            var amount = percent === null ? null : original * percent / 100;
+            var amount;
+            if (percent === null) {
+                amount = null;
+            } else if (field === "fineAmount") {
+                // Multa só incide após o vencimento.
+                amount = overdue ? original * percent / 100 : 0;
+            } else if (field === "interestAmount") {
+                // Juros mensais simples proporcionais aos dias de atraso.
+                amount = overdue
+                    ? original * percent / 100 * daysLate / 30
+                    : 0;
+            } else {
+                amount = original * percent / 100;
+            }
             amounts[field] = amount;
             if (field === "discountAmount") {
                 total -= amount || 0;
@@ -95,8 +137,8 @@
             { translation: { "8": { pattern: /\d/ } } }
         );
 
-        $("#id_originalValue, #id_discountPercent, #id_penaltyPercent, " +
-            "#id_feesPercent, #id_chargesPercent")
+        $("#id_originalValue, #id_dueDate, #id_discountPercent, " +
+            "#id_penaltyPercent, #id_feesPercent, #id_chargesPercent")
             .on("input change keyup blur", updatePreview);
 
         updatePreview();

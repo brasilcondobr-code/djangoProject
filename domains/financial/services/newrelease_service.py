@@ -1,10 +1,12 @@
 import logging
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from domains.administrative.models import CashAccount, ChartOfAccount
 from domains.financial.exceptions import (
     CollectionError,
     NewReleaseError,
@@ -14,6 +16,7 @@ from domains.financial.exceptions import (
 from domains.financial.models import Collection, NewRelease
 from domains.financial.repositories import FinancialRepository
 from domains.financial.services.collection_service import CollectionService
+from domains.parameters.models import FinancialTransaction
 
 logger = logging.getLogger(__name__)
 
@@ -263,7 +266,140 @@ class NewReleaseService:
         return ordered
 
     @staticmethod
-    def generate_billing(new_release_ids, user=None):
+    def _coerce_billing_date(value, label):
+        if value in (None, ""):
+            return None
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+        try:
+            return date.fromisoformat(str(value).strip())
+        except (TypeError, ValueError):
+            raise NewReleaseValidationError(
+                f"Informe uma {label} válida."
+            )
+
+    @staticmethod
+    def _coerce_related(value, model, label, *, active_check=False):
+        if value in (None, ""):
+            return None
+        if isinstance(value, model):
+            obj = value
+        else:
+            try:
+                obj = model.objects.get(pk=value)
+            except (model.DoesNotExist, TypeError, ValueError):
+                raise NewReleaseValidationError(
+                    f"Selecione um {label} válido."
+                )
+        if active_check and not obj.is_active:
+            raise NewReleaseValidationError(
+                f"Selecione um {label} ativo."
+            )
+        return obj
+
+    @staticmethod
+    def _normalize_billing_options(
+        *,
+        title=None,
+        discount_percent=None,
+        discount_amount=None,
+        penalty_percent=None,
+        fees_percent=None,
+        charges_percent=None,
+        due_date=None,
+        discount_deadline=None,
+        financial_operation=None,
+        cash_account=None,
+        chart_of_accounts=None,
+    ):
+        """Valida e normaliza os dados informados na ação Gerar Cobrança.
+
+        A validação é repetida no servidor independentemente do formulário
+        do Admin. O título é obrigatório e vem sempre do formulário da ação.
+        Percentuais vazios assumem ``0.00``. O valor do desconto é opcional e,
+        quando informado, prevalece sobre o percentual.
+        """
+        cleaned_title = (title or "").strip() if title is not None else ""
+        if not cleaned_title:
+            raise NewReleaseValidationError(
+                "Informe o título da cobrança."
+            )
+        if len(cleaned_title) > 255:
+            raise NewReleaseValidationError(
+                "O título deve ter no máximo 255 caracteres."
+            )
+
+        def parse_percent(raw, label):
+            if raw in (None, "") or (
+                isinstance(raw, str) and not raw.strip()
+            ):
+                return CollectionService.ZERO
+            try:
+                value = CollectionService.parse_percent(raw, label=label)
+            except CollectionError as exc:
+                raise NewReleaseValidationError(str(exc)) from exc
+            return value if value is not None else CollectionService.ZERO
+
+        try:
+            parsed_discount_amount = (
+                CollectionService.parse_discount_amount(discount_amount)
+            )
+        except CollectionError as exc:
+            raise NewReleaseValidationError(str(exc)) from exc
+
+        return {
+            "title": cleaned_title,
+            "discountPercent": parse_percent(
+                discount_percent, "% desconto"
+            ),
+            "discountAmount": parsed_discount_amount,
+            "penaltyPercent": parse_percent(penalty_percent, "% multa"),
+            "feesPercent": parse_percent(fees_percent, "% juros/mês"),
+            "chargesPercent": parse_percent(charges_percent, "% encargos"),
+            "dueDate": NewReleaseService._coerce_billing_date(
+                due_date, "data de vencimento"
+            ),
+            "discountDeadline": NewReleaseService._coerce_billing_date(
+                discount_deadline, "data limite para desconto"
+            ),
+            "financialOperations": NewReleaseService._coerce_related(
+                financial_operation,
+                FinancialTransaction,
+                "operação financeira",
+                active_check=True,
+            ),
+            "cashAccount": NewReleaseService._coerce_related(
+                cash_account,
+                CashAccount,
+                "conta de caixa",
+                active_check=True,
+            ),
+            "chartOfAccounts": NewReleaseService._coerce_related(
+                chart_of_accounts,
+                ChartOfAccount,
+                "plano de contas",
+            ),
+        }
+
+    @staticmethod
+    def generate_billing(
+        new_release_ids,
+        user=None,
+        *,
+        title=None,
+        discount_percent=None,
+        discount_amount=None,
+        penalty_percent=None,
+        fees_percent=None,
+        charges_percent=None,
+        due_date=None,
+        discount_deadline=None,
+        financial_operation=None,
+        cash_account=None,
+        chart_of_accounts=None,
+    ):
         """Gera cobranças para os lançamentos selecionados.
 
         Regras aprovadas:
@@ -276,7 +412,10 @@ class NewReleaseService:
         * usa savepoint por grupo, permitindo sucesso parcial e relatório
           individual;
         * só altera o status para ``Cobrança`` depois de criar e vincular a
-          cobrança do grupo.
+          cobrança do grupo;
+        * usa o título informado no formulário de geração (obrigatório);
+        * aplica percentuais, valor de desconto opcional, datas e relações
+          informados no formulário, recalculando tudo no servidor.
 
         Os erros são devolvidos em memória; nada é persistido em
         ``Collection.errorStatus``.
@@ -285,6 +424,35 @@ class NewReleaseService:
         tmp_scope = timezone.localdate().replace(day=1)
         ordered_ids = NewReleaseService._dedupe_ids(new_release_ids)
         results = {}
+
+        try:
+            billing_options = NewReleaseService._normalize_billing_options(
+                title=title,
+                discount_percent=discount_percent,
+                discount_amount=discount_amount,
+                penalty_percent=penalty_percent,
+                fees_percent=fees_percent,
+                charges_percent=charges_percent,
+                due_date=due_date,
+                discount_deadline=discount_deadline,
+                financial_operation=financial_operation,
+                cash_account=cash_account,
+                chart_of_accounts=chart_of_accounts,
+            )
+        except NewReleaseError as exc:
+            reason = str(exc)
+            logger.warning(
+                "new_release_billing_invalid_options",
+                extra={
+                    "new_release_ids": ordered_ids,
+                    "reason": reason,
+                    "user_id": getattr(actor, "pk", None),
+                },
+            )
+            return [
+                {"id": release_id, "success": False, "reason": reason}
+                for release_id in ordered_ids
+            ]
 
         def add_failure(release_id, reason):
             results[release_id] = {
@@ -362,18 +530,29 @@ class NewReleaseService:
                     actor=actor,
                     tmp_scope=tmp_scope,
                     results=results,
+                    billing_options=billing_options,
                 )
 
         return [results[release_id] for release_id in ordered_ids]
 
     @staticmethod
-    def _generate_group(releases, *, actor, tmp_scope, results):
+    def _generate_group(
+        releases,
+        *,
+        actor,
+        tmp_scope,
+        results,
+        billing_options,
+    ):
         """Cria a cobrança de um grupo em um savepoint próprio."""
         release_ids = [release.pk for release in releases]
         try:
             with transaction.atomic():
-                due_date = max(
+                due_date = billing_options["dueDate"] or max(
                     release.launchDate for release in releases
+                )
+                discount_deadline = (
+                    billing_options["discountDeadline"] or due_date
                 )
                 total = sum(
                     (Decimal(release.value) for release in releases),
@@ -389,16 +568,38 @@ class NewReleaseService:
                         "maior que zero."
                     )
 
+                title = billing_options["title"]
+
+                operation = billing_options["financialOperations"]
+                if operation is None:
+                    operation = (
+                        FinancialTransaction.objects.filter(is_active=True)
+                        .order_by("id")
+                        .first()
+                    )
+                    if operation is None:
+                        operation = FinancialTransaction.objects.create(
+                            description="Cobrança",
+                            is_active=True,
+                        )
+
                 collection = Collection(
                     condominium_id=releases[0].condominium_id,
+                    title=title,
                     scope=tmp_scope,
                     originalValue=total,
-                    discountPercent=Decimal("0.00"),
-                    penaltyPercent=Decimal("0.00"),
-                    feesPercent=Decimal("0.00"),
-                    chargesPercent=Decimal("0.00"),
-                    discountDeadline=due_date,
+                    discountPercent=billing_options["discountPercent"],
+                    penaltyPercent=billing_options["penaltyPercent"],
+                    feesPercent=billing_options["feesPercent"],
+                    chargesPercent=billing_options["chargesPercent"],
+                    discountDeadline=discount_deadline,
                     dueDate=due_date,
+                    financialOperations=operation,
+                    chartOfAccounts=(
+                        billing_options["chartOfAccounts"]
+                        or releases[0].chartOfAccounts
+                    ),
+                    cashAccount=billing_options["cashAccount"],
                     is_active=True,
                     errorStatus="",
                 )
@@ -406,6 +607,7 @@ class NewReleaseService:
                     collection,
                     user=actor,
                     is_new=True,
+                    discount_amount=billing_options["discountAmount"],
                 )
 
                 for release in releases:

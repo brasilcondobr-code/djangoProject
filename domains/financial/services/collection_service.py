@@ -1,5 +1,4 @@
 import logging
-from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
@@ -13,12 +12,9 @@ from domains.financial.exceptions import (
 )
 from domains.financial.models import (
     Collection,
-    CollectionCredit,
     NewRelease,
-    Payment,
 )
 from domains.financial.repositories import FinancialRepository
-from domains.parameters.models import FinancialTransaction
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +39,7 @@ class CollectionService:
     PERCENT_FIELDS = {
         "discountPercent": "% desconto",
         "penaltyPercent": "% multa",
-        "feesPercent": "% juros",
+        "feesPercent": "% juros/mês",
         "chargesPercent": "% encargos",
     }
 
@@ -121,6 +117,37 @@ class CollectionService:
         return value.quantize(CollectionService.QUANT)
 
     @staticmethod
+    def parse_discount_amount(raw):
+        """Converte o valor opcional do desconto, permitindo zero."""
+        if raw in (None, "") or (
+            isinstance(raw, str) and not raw.strip()
+        ):
+            return None
+
+        value = CollectionService._parse_decimal(raw, "valor do desconto")
+
+        if value < 0:
+            raise CollectionValidationError(
+                "O valor do desconto não pode ser negativo."
+            )
+
+        exponent = value.as_tuple().exponent
+        if not isinstance(exponent, int) or (
+            -exponent > CollectionService.MONEY_DECIMAL_PLACES
+        ):
+            raise CollectionValidationError(
+                "O valor do desconto deve ter no máximo 2 casas decimais."
+            )
+
+        if value > CollectionService.VALUE_MAX:
+            raise CollectionValidationError(
+                "O valor do desconto deve ter no máximo 12 dígitos inteiros "
+                "e 2 decimais."
+            )
+
+        return value.quantize(CollectionService.QUANT)
+
+    @staticmethod
     def parse_percent(raw, *, label="percentual"):
         """Converte percentual entre 0,00 e 100,00."""
         if raw in (None, "") or (
@@ -146,15 +173,12 @@ class CollectionService:
         return value.quantize(CollectionService.QUANT)
 
     @staticmethod
-    def _coerce_date(value, label):
-        if isinstance(value, datetime):
-            return value.date()
-        if isinstance(value, date):
-            return value
-        try:
-            return date.fromisoformat(str(value))
-        except (TypeError, ValueError):
-            raise CollectionValidationError(f"Informe uma {label} válida.")
+    def is_overdue(due_date, today=None):
+        """Indica se a data de vencimento já foi ultrapassada."""
+        if due_date is None:
+            return False
+        today = today or timezone.localdate()
+        return due_date < today
 
     @staticmethod
     def calculate_amounts(
@@ -163,12 +187,21 @@ class CollectionService:
         penalty_percent=None,
         fees_percent=None,
         charges_percent=None,
+        due_date=None,
+        today=None,
+        discount_amount=None,
     ):
         """Calcula os valores derivados e o total da cobrança.
 
         ``totalAmount = originalValue - discountAmount + fineAmount +
         interestAmount + chargesAmount``, com arredondamento
         ``ROUND_HALF_UP`` em duas casas.
+
+        Quando ``discount_amount`` é informado explicitamente, ele prevalece
+        sobre ``discount_percent``. Multa e juros só entram no total após o
+        vencimento. Antes disso, seus valores ficam zerados (ou ``None``
+        quando o percentual não foi informado), pois ainda não foram
+        incorridos.
         """
         if original_value is None:
             return {
@@ -194,10 +227,39 @@ class CollectionService:
                 / CollectionService.ONE_HUNDRED
             ).quantize(CollectionService.QUANT, rounding=ROUND_HALF_UP)
 
-        discount = amount(discount_percent)
-        fine = amount(penalty_percent)
-        interest = amount(fees_percent)
+        overdue = CollectionService.is_overdue(due_date, today)
+
+        if discount_amount is not None:
+            discount = CollectionService.parse_discount_amount(
+                discount_amount
+            )
+            if discount > original:
+                raise CollectionValidationError(
+                    "O valor do desconto não pode ser maior que o valor "
+                    "original."
+                )
+        else:
+            discount = amount(discount_percent)
         charges = amount(charges_percent)
+
+        if penalty_percent is None:
+            fine = None
+        elif overdue:
+            fine = amount(penalty_percent)
+        else:
+            fine = CollectionService.ZERO
+
+        if fees_percent is None:
+            interest = None
+        elif overdue:
+            interest = CollectionService.calculate_late_interest(
+                original,
+                fees_percent,
+                due_date,
+                today=today,
+            )
+        else:
+            interest = CollectionService.ZERO
 
         total = (
             original
@@ -217,6 +279,40 @@ class CollectionService:
         }
 
     @staticmethod
+    def calculate_late_interest(
+        original_value,
+        fees_percent,
+        due_date,
+        today=None,
+    ):
+        """Juros simples mensais proporcionais aos dias de atraso.
+
+        A base é o valor original persistido, nunca um total que já contenha
+        juros de execuções anteriores. O mês comercial tem 30 dias, então o
+        cálculo é idempotente para a mesma data de referência.
+        """
+        if (
+            original_value is None
+            or fees_percent is None
+            or due_date is None
+        ):
+            return CollectionService.ZERO
+
+        today = today or timezone.localdate()
+        days_late = max(0, (today - due_date).days)
+        if days_late == 0:
+            return CollectionService.ZERO
+
+        interest = (
+            Decimal(original_value)
+            * Decimal(fees_percent)
+            / CollectionService.ONE_HUNDRED
+            * Decimal(days_late)
+            / Decimal(30)
+        ).quantize(CollectionService.QUANT, rounding=ROUND_HALF_UP)
+        return max(interest, CollectionService.ZERO)
+
+    @staticmethod
     def calculate_balance(total_amount, received_amount):
         """Saldo nunca negativo."""
         if total_amount is None:
@@ -228,7 +324,7 @@ class CollectionService:
 
     @staticmethod
     def compute_status(total_amount, received_amount, due_date, today=None):
-        """Pagamentos têm precedência sobre a data de vencimento."""
+        """Define o status conforme vencimento e valores recebidos."""
         today = today or timezone.localdate()
         received = Decimal(received_amount or 0)
 
@@ -243,29 +339,6 @@ class CollectionService:
         if due_date and due_date < today:
             return Collection.Status.EXPIRED
         return Collection.Status.TO_BE_WON
-
-    @staticmethod
-    def received_total(collection_id):
-        payments = FinancialRepository.get_collection_payments_total(
-            collection_id
-        )
-        credits = FinancialRepository.get_collection_credits_total(
-            collection_id
-        )
-        return Decimal(payments or 0) + Decimal(credits or 0)
-
-    @staticmethod
-    def available_balance(collection):
-        if collection is None or collection.totalAmount is None:
-            return CollectionService.ZERO
-        if not collection.pk:
-            return CollectionService.calculate_balance(
-                collection.totalAmount, 0
-            )
-        return CollectionService.calculate_balance(
-            collection.totalAmount,
-            CollectionService.received_total(collection.pk),
-        )
 
     @staticmethod
     def can_edit(collection):
@@ -283,15 +356,44 @@ class CollectionService:
         )
 
     @staticmethod
-    def can_settle(collection):
-        return bool(
-            collection
-            and collection.is_active
-            and collection.status in CollectionService.SETTLEMENT_STATUSES
-        )
+    def _validate_relations(instance):
+        if (
+            instance.condominium_id
+            and instance.chartOfAccounts_id
+        ):
+            unit = instance.condominium
+            if (
+                getattr(unit, "condominium_id", None)
+                and instance.chartOfAccounts.condominium_id
+                != unit.condominium_id
+            ):
+                raise CollectionValidationError(
+                    "O plano de contas deve pertencer ao condomínio da "
+                    "unidade selecionada."
+                )
+
+        if instance.cashAccount_id:
+            if (
+                instance.condominium_id
+                and getattr(
+                    getattr(instance, "condominium", None),
+                    "condominium_id",
+                    None,
+                )
+                and instance.cashAccount.condominium_id
+                != instance.condominium.condominium_id
+            ):
+                raise CollectionValidationError(
+                    "A conta de caixa deve pertencer ao condomínio da "
+                    "unidade selecionada."
+                )
+            if not instance.cashAccount.is_active:
+                raise CollectionValidationError(
+                    "Selecione uma conta de caixa ativa."
+                )
 
     @staticmethod
-    def _apply_values(instance):
+    def _apply_values(instance, discount_amount=None):
         instance.scope = CollectionService.normalize_scope(instance.scope)
         original = CollectionService.parse_money(
             instance.originalValue,
@@ -311,7 +413,14 @@ class CollectionService:
             penalty_percent=percents["penaltyPercent"],
             fees_percent=percents["feesPercent"],
             charges_percent=percents["chargesPercent"],
+            due_date=instance.dueDate,
+            discount_amount=discount_amount,
         )
+
+        # Desconto por valor é persistido como modo fixo (sem percentual),
+        # para que atualizações posteriores preservem o valor informado.
+        if discount_amount is not None:
+            percents["discountPercent"] = None
 
         instance.originalValue = amounts["originalValue"]
         for field in CollectionService.PERCENT_FIELDS:
@@ -324,20 +433,48 @@ class CollectionService:
 
     @staticmethod
     def _sync_locked(instance, actor):
-        """Recalcula saldo e status da linha já bloqueada e persiste."""
-        received = CollectionService.received_total(instance.pk)
+        """Recalcula multa, juros, total, saldo e status da linha bloqueada.
+
+        Multa e juros só são aplicados quando o vencimento já passou. Os
+        valores são recalculados a partir do valor original e dos dias de
+        atraso, sem acumular resultados de execuções anteriores.
+        """
+        amounts = CollectionService.calculate_amounts(
+            instance.originalValue,
+            discount_percent=instance.discountPercent,
+            penalty_percent=instance.penaltyPercent,
+            fees_percent=instance.feesPercent,
+            charges_percent=instance.chargesPercent,
+            due_date=instance.dueDate,
+            discount_amount=(
+                instance.discountAmount
+                if instance.discountPercent is None
+                else None
+            ),
+        )
+
+        instance.discountAmount = amounts["discountAmount"]
+        instance.fineAmount = amounts["fineAmount"]
+        instance.interestAmount = amounts["interestAmount"]
+        instance.chargesAmount = amounts["chargesAmount"]
+        instance.totalAmount = amounts["totalAmount"]
         instance.balance = CollectionService.calculate_balance(
-            instance.totalAmount, received
+            instance.totalAmount, 0
         )
         instance.status = CollectionService.compute_status(
             instance.totalAmount,
-            received,
+            0,
             instance.dueDate,
         )
         instance.errorStatus = ""
         instance.updated_by = actor
         instance.save(
             update_fields=[
+                "discountAmount",
+                "fineAmount",
+                "interestAmount",
+                "chargesAmount",
+                "totalAmount",
                 "balance",
                 "status",
                 "errorStatus",
@@ -349,12 +486,18 @@ class CollectionService:
 
     @staticmethod
     @transaction.atomic
-    def save_instance(instance, user=None, is_new=False):
+    def save_instance(
+        instance,
+        user=None,
+        is_new=False,
+        discount_amount=None,
+    ):
         """Cria ou edita uma cobrança aplicando as regras de domínio."""
         if instance is None:
             raise CollectionValidationError("Cobrança não encontrada.")
 
         actor = CollectionService._user_or_none(user)
+        preserved_discount_amount = None
 
         if is_new:
             instance.pk = None
@@ -393,33 +536,28 @@ class CollectionService:
             instance.status = locked.status
             instance.balance = locked.balance
             instance.updated_by = actor
+            if (
+                discount_amount is None
+                and locked.discountPercent is None
+                and locked.discountAmount is not None
+            ):
+                preserved_discount_amount = locked.discountAmount
 
-        CollectionService._apply_values(instance)
+        if discount_amount is None:
+            discount_amount = preserved_discount_amount
 
-        received = (
-            CollectionService.received_total(instance.pk)
-            if instance.pk
-            else CollectionService.ZERO
+        CollectionService._validate_relations(instance)
+        CollectionService._apply_values(
+            instance,
+            discount_amount=discount_amount,
         )
-        if (
-            received > 0
-            and instance.totalAmount is not None
-            and received > instance.totalAmount
-        ):
-            raise CollectionValidationError(
-                "O valor total não pode ser menor que o total já recebido "
-                f"de R$ {received:.2f}."
-            )
-        if received > 0 and instance.totalAmount is None:
-            raise CollectionValidationError(
-                "A cobrança possui recebimentos e exige um valor total."
-            )
+
         instance.balance = CollectionService.calculate_balance(
-            instance.totalAmount, received
+            instance.totalAmount, 0
         )
         instance.status = CollectionService.compute_status(
             instance.totalAmount,
-            received,
+            0,
             instance.dueDate,
         )
         instance.errorStatus = ""
@@ -459,16 +597,6 @@ class CollectionService:
         if locked.new_releases.exists():
             raise CollectionTransitionError(
                 "A cobrança possui lançamentos vinculados e não pode ser "
-                "excluída."
-            )
-        if locked.payments.exists():
-            raise CollectionTransitionError(
-                "A cobrança possui pagamentos registrados e não pode ser "
-                "excluída."
-            )
-        if locked.credits.exists():
-            raise CollectionTransitionError(
-                "A cobrança possui créditos registrados e não pode ser "
                 "excluída."
             )
 
@@ -588,46 +716,6 @@ class CollectionService:
         return list(releases.values())
 
     @staticmethod
-    @transaction.atomic
-    def recalculate(collection, user=None):
-        """Recalcula saldo e status após alterações de créditos."""
-        collection_id = getattr(collection, "pk", collection)
-        try:
-            locked = FinancialRepository.get_collection_for_update(
-                collection_id
-            )
-        except Collection.DoesNotExist:
-            raise CollectionValidationError("Cobrança não encontrada.")
-
-        actor = CollectionService._user_or_none(user)
-        return CollectionService._sync_locked(locked, actor)
-
-    @staticmethod
-    def _resolve_collection(collection):
-        collection_id = getattr(collection, "pk", collection)
-        try:
-            return FinancialRepository.get_collection_for_update(
-                collection_id
-            )
-        except Collection.DoesNotExist:
-            raise CollectionValidationError("Cobrança não encontrada.")
-
-    @staticmethod
-    def _resolve_financial_transaction(financial_transaction):
-        transaction_id = getattr(
-            financial_transaction, "pk", financial_transaction
-        )
-        instance = FinancialTransaction.objects.filter(
-            pk=transaction_id,
-            is_active=True,
-        ).first()
-        if instance is None:
-            raise CollectionValidationError(
-                "Selecione uma operação financeira ativa."
-            )
-        return instance
-
-    @staticmethod
     def _assert_settleable(locked):
         if not locked.is_active:
             raise CollectionTransitionError(
@@ -642,126 +730,6 @@ class CollectionService:
                 "A cobrança não está elegível para movimentação. Status "
                 f"atual: '{locked.get_status_display()}'."
             )
-
-    @staticmethod
-    @transaction.atomic
-    def register_payment(
-        collection,
-        financial_transaction,
-        date_received,
-        amount_received,
-        user=None,
-    ):
-        """Registra um pagamento e atualiza saldo/status da cobrança."""
-        locked = CollectionService._resolve_collection(collection)
-        CollectionService._assert_settleable(locked)
-
-        amount = CollectionService.parse_money(
-            amount_received,
-            label="valor recebido",
-            required=True,
-        )
-        received_date = CollectionService._coerce_date(
-            date_received, "data de recebimento"
-        )
-        operation = CollectionService._resolve_financial_transaction(
-            financial_transaction
-        )
-
-        if locked.totalAmount is None:
-            raise CollectionValidationError(
-                "A cobrança não possui valor total para receber pagamentos."
-            )
-
-        available = CollectionService.available_balance(locked)
-        if amount > available:
-            raise CollectionValidationError(
-                "O valor recebido excede o saldo disponível de "
-                f"R$ {available:.2f}."
-            )
-
-        actor = CollectionService._user_or_none(user)
-        payment = Payment.objects.create(
-            collection=locked,
-            financialTransaction=operation,
-            dateReceived=received_date,
-            amountReceived=amount,
-            created_by=actor,
-            updated_by=actor,
-        )
-
-        CollectionService._sync_locked(locked, actor)
-
-        logger.info(
-            "collection_payment_registered",
-            extra={
-                "collection_id": locked.pk,
-                "payment_id": payment.pk,
-                "amount": str(amount),
-                "user_id": getattr(actor, "pk", None),
-            },
-        )
-        return payment
-
-    @staticmethod
-    @transaction.atomic
-    def register_credit(
-        collection,
-        financial_transaction,
-        credit_date,
-        amount_credit,
-        user=None,
-    ):
-        """Registra um crédito e atualiza saldo/status da cobrança."""
-        locked = CollectionService._resolve_collection(collection)
-        CollectionService._assert_settleable(locked)
-
-        amount = CollectionService.parse_money(
-            amount_credit,
-            label="valor do crédito",
-            required=True,
-        )
-        credit_day = CollectionService._coerce_date(
-            credit_date, "data do crédito"
-        )
-        operation = CollectionService._resolve_financial_transaction(
-            financial_transaction
-        )
-
-        if locked.totalAmount is None:
-            raise CollectionValidationError(
-                "A cobrança não possui valor total para receber créditos."
-            )
-
-        available = CollectionService.available_balance(locked)
-        if amount > available:
-            raise CollectionValidationError(
-                "O valor do crédito excede o saldo disponível de "
-                f"R$ {available:.2f}."
-            )
-
-        actor = CollectionService._user_or_none(user)
-        credit = CollectionCredit.objects.create(
-            collection=locked,
-            financialTransaction=operation,
-            creditDate=credit_day,
-            amountCredit=amount,
-            created_by=actor,
-            updated_by=actor,
-        )
-
-        CollectionService._sync_locked(locked, actor)
-
-        logger.info(
-            "collection_credit_registered",
-            extra={
-                "collection_id": locked.pk,
-                "credit_id": credit.pk,
-                "amount": str(amount),
-                "user_id": getattr(actor, "pk", None),
-            },
-        )
-        return credit
 
     @staticmethod
     def update_collections(collection_ids, user=None):

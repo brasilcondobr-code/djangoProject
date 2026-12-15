@@ -31,16 +31,8 @@ class FinancialService:
         return FinancialSelector.get_all_new_releases()
 
     @staticmethod
-    def get_all_payments():
-        return FinancialSelector.get_all_payments()
-
-    @staticmethod
     def get_all_apportionments():
         return FinancialSelector.get_all_apportionments()
-
-    @staticmethod
-    def get_all_receipts():
-        return FinancialSelector.get_all_receipts()
 
     @staticmethod
     def get_all_bank_transfers():

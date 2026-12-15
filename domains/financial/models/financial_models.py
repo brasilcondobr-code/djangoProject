@@ -184,6 +184,10 @@ class Collection(models.Model):
         verbose_name="Data da cobrança",
         help_text="Preenchida automaticamente com a data atual na inclusão.",
     )
+    title = models.CharField(
+        max_length=255,
+        verbose_name="Título",
+    )
     scope = models.DateField(
         verbose_name="Competência",
         help_text="Competência normalizada para o primeiro dia do mês.",
@@ -233,7 +237,11 @@ class Collection(models.Model):
         null=True,
         blank=True,
         validators=PERCENT_VALIDATORS,
-        verbose_name="% Juros",
+        verbose_name="% Juros/Mês",
+        help_text=(
+            "Percentual mensal aplicado após o vencimento, em juros simples "
+            "proporcionais a um mês comercial de 30 dias."
+        ),
     )
     interestAmount = models.DecimalField(
         max_digits=14,
@@ -264,6 +272,29 @@ class Collection(models.Model):
     )
     dueDate = models.DateField(
         verbose_name="Data de vencimento",
+    )
+    financialOperations = models.ForeignKey(
+        "parameters.FinancialTransaction",
+        on_delete=models.CASCADE,
+        related_name="parameters",
+        verbose_name="Operações Financeiras",
+        help_text="Operação financeira da cobrança.",
+    )
+    chartOfAccounts = models.ForeignKey(
+        "administrative.ChartOfAccount",
+        on_delete=models.CASCADE,
+        related_name="administrative",
+        verbose_name="Plano de Contas",
+        help_text="Plano de contas da cobrança.",
+    )
+    cashAccount = models.ForeignKey(
+        "administrative.CashAccount",
+        on_delete=models.PROTECT,
+        related_name="collections",
+        null=True,
+        blank=True,
+        verbose_name="Conta de Caixa",
+        help_text="Conta caixa da cobrança (opcional).",
     )
     totalAmount = models.DecimalField(
         max_digits=14,
@@ -521,131 +552,6 @@ class NewRelease(models.Model):
             return f"{self.title} - {self.scope:%m/%Y}"
         return self.title or "07. Lançamento"
 
-class Payment(models.Model):
-    """08. Pagamentos recebidos de uma cobrança."""
-
-    class Meta:
-        app_label = 'financial'
-        verbose_name = "08. Pagamento"
-        verbose_name_plural = "08. Pagamentos"
-        ordering = ["-dateReceived", "-id"]
-
-    collection = models.ForeignKey(
-        "financial.Collection",
-        on_delete=models.PROTECT,
-        related_name="payments",
-        verbose_name="Cobrança",
-    )
-    financialTransaction = models.ForeignKey(
-        "parameters.FinancialTransaction",
-        on_delete=models.PROTECT,
-        related_name="payments",
-        verbose_name="Operação financeira",
-    )
-    dateReceived = models.DateField(
-        verbose_name="Data de recebimento",
-    )
-    amountReceived = models.DecimalField(
-        max_digits=14,
-        decimal_places=2,
-        validators=[MinValueValidator(Decimal("0.01"))],
-        verbose_name="Valor recebido",
-    )
-    created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.PROTECT,
-        related_name="created_payments",
-        null=True,
-        blank=True,
-        editable=False,
-        verbose_name="Criado por",
-    )
-    updated_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.PROTECT,
-        related_name="updated_payments",
-        null=True,
-        blank=True,
-        editable=False,
-        verbose_name="Atualizado por",
-    )
-    created_at = models.DateTimeField(
-        auto_now_add=True,
-        verbose_name="Criado em",
-    )
-    updated_at = models.DateTimeField(
-        auto_now=True,
-        verbose_name="Atualizado em",
-    )
-
-    def __str__(self):
-        if self.pk:
-            return f"Pagamento #{self.pk} - Cobrança #{self.collection_id}"
-        return "08. Pagamento"
-
-
-class CollectionCredit(models.Model):
-    """Crédito aplicado a uma cobrança, distinto de um pagamento."""
-
-    class Meta:
-        app_label = 'financial'
-        verbose_name = "Crédito de cobrança"
-        verbose_name_plural = "Créditos de cobrança"
-        ordering = ["-creditDate", "-id"]
-
-    collection = models.ForeignKey(
-        "financial.Collection",
-        on_delete=models.PROTECT,
-        related_name="credits",
-        verbose_name="Cobrança",
-    )
-    financialTransaction = models.ForeignKey(
-        "parameters.FinancialTransaction",
-        on_delete=models.PROTECT,
-        related_name="collection_credits",
-        verbose_name="Operação financeira",
-    )
-    creditDate = models.DateField(
-        verbose_name="Data do crédito",
-    )
-    amountCredit = models.DecimalField(
-        max_digits=14,
-        decimal_places=2,
-        validators=[MinValueValidator(Decimal("0.01"))],
-        verbose_name="Valor do crédito",
-    )
-    created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.PROTECT,
-        related_name="created_collection_credits",
-        null=True,
-        blank=True,
-        editable=False,
-        verbose_name="Criado por",
-    )
-    updated_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.PROTECT,
-        related_name="updated_collection_credits",
-        null=True,
-        blank=True,
-        editable=False,
-        verbose_name="Atualizado por",
-    )
-    created_at = models.DateTimeField(
-        auto_now_add=True,
-        verbose_name="Criado em",
-    )
-    updated_at = models.DateTimeField(
-        auto_now=True,
-        verbose_name="Atualizado em",
-    )
-
-    def __str__(self):
-        if self.pk:
-            return f"Crédito #{self.pk} - Cobrança #{self.collection_id}"
-        return "Crédito de cobrança"
-
 class Apportionment(models.Model):
     class Meta:
         app_label = 'financial'
@@ -654,15 +560,6 @@ class Apportionment(models.Model):
 
     def __str__(self):
         return "09. Rateio"
-
-class Receipt(models.Model):
-    class Meta:
-        app_label = 'financial'
-        verbose_name = "10. Recebimento"
-        verbose_name_plural = "10. Recebimentos"
-
-    def __str__(self):
-        return "10. Recebimento"
 
 class BankTransfer(models.Model):
     class Meta:

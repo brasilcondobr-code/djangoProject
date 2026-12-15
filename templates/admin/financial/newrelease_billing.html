@@ -1,0 +1,225 @@
+{% extends "admin/base_site.html" %}
+{% load i18n admin_urls static %}
+
+{% block content %}
+<form method="post" id="newrelease-billing-form"
+      data-original-value="{{ original_total }}"
+      data-today="{{ today }}" novalidate>
+  {% csrf_token %}
+  <input type="hidden" name="action" value="{{ action }}">
+  <input type="hidden" name="apply" value="1">
+  {% for id in selected_ids %}
+    <input type="hidden" name="_selected_action" value="{{ id }}">
+  {% endfor %}
+
+  <div class="card">
+    <div class="card-header">
+      <h3 class="card-title">{{ title }}</h3>
+    </div>
+    <div class="card-body">
+      <p class="mb-3">
+        Lançamentos selecionados:
+        <strong>{{ selected_ids|length }}</strong>
+      </p>
+      <p class="text-muted">
+        As cobranças serão agrupadas por unidade e competência. Os valores
+        derivados são apenas uma prévia e serão recalculados pelo servidor.
+      </p>
+
+      {% if form.non_field_errors %}
+        <div class="alert alert-danger">{{ form.non_field_errors }}</div>
+      {% endif %}
+
+      <div class="form-group">
+        {{ form.title.label_tag }}
+        {{ form.title }}
+        {% if form.title.help_text %}
+          <small class="form-text text-muted">{{ form.title.help_text }}</small>
+        {% endif %}
+        {{ form.title.errors }}
+      </div>
+
+      <div class="row">
+        <div class="col-md-4">
+          <div class="form-group">
+            {{ form.originalValue.label_tag }}
+            {{ form.originalValue }}
+            {{ form.originalValue.errors }}
+          </div>
+        </div>
+        <div class="col-md-4">
+          <div class="form-group">
+            {{ form.dueDate.label_tag }}
+            {{ form.dueDate }}
+            {% if form.dueDate.help_text %}
+              <small class="form-text text-muted">{{ form.dueDate.help_text }}</small>
+            {% endif %}
+            {{ form.dueDate.errors }}
+          </div>
+        </div>
+        <div class="col-md-4">
+          <div class="form-group">
+            {{ form.discountDeadline.label_tag }}
+            {{ form.discountDeadline }}
+            {% if form.discountDeadline.help_text %}
+              <small class="form-text text-muted">{{ form.discountDeadline.help_text }}</small>
+            {% endif %}
+            {{ form.discountDeadline.errors }}
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="col-md-6">
+          <div class="form-group">
+            {{ form.discountPercent.label_tag }}
+            {{ form.discountPercent }}
+            {% if form.discountPercent.help_text %}
+              <small class="form-text text-muted">{{ form.discountPercent.help_text }}</small>
+            {% endif %}
+            {{ form.discountPercent.errors }}
+          </div>
+        </div>
+        <div class="col-md-6">
+          <div class="form-group">
+            {{ form.discountAmount.label_tag }}
+            {{ form.discountAmount }}
+            {% if form.discountAmount.help_text %}
+              <small class="form-text text-muted">{{ form.discountAmount.help_text }}</small>
+            {% endif %}
+            {{ form.discountAmount.errors }}
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="col-md-6">
+          <div class="form-group">
+            {{ form.penaltyPercent.label_tag }}
+            {{ form.penaltyPercent }}
+            {% if form.penaltyPercent.help_text %}
+              <small class="form-text text-muted">{{ form.penaltyPercent.help_text }}</small>
+            {% endif %}
+            {{ form.penaltyPercent.errors }}
+          </div>
+        </div>
+        <div class="col-md-6">
+          <div class="form-group">
+            {{ form.fineAmount.label_tag }}
+            {{ form.fineAmount }}
+            {% if form.fineAmount.help_text %}
+              <small class="form-text text-muted">{{ form.fineAmount.help_text }}</small>
+            {% endif %}
+            {{ form.fineAmount.errors }}
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="col-md-6">
+          <div class="form-group">
+            {{ form.feesPercent.label_tag }}
+            {{ form.feesPercent }}
+            {% if form.feesPercent.help_text %}
+              <small class="form-text text-muted">{{ form.feesPercent.help_text }}</small>
+            {% endif %}
+            {{ form.feesPercent.errors }}
+          </div>
+        </div>
+        <div class="col-md-6">
+          <div class="form-group">
+            {{ form.interestAmount.label_tag }}
+            {{ form.interestAmount }}
+            {% if form.interestAmount.help_text %}
+              <small class="form-text text-muted">{{ form.interestAmount.help_text }}</small>
+            {% endif %}
+            {{ form.interestAmount.errors }}
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="col-md-6">
+          <div class="form-group">
+            {{ form.chargesPercent.label_tag }}
+            {{ form.chargesPercent }}
+            {% if form.chargesPercent.help_text %}
+              <small class="form-text text-muted">{{ form.chargesPercent.help_text }}</small>
+            {% endif %}
+            {{ form.chargesPercent.errors }}
+          </div>
+        </div>
+        <div class="col-md-6">
+          <div class="form-group">
+            {{ form.chargesAmount.label_tag }}
+            {{ form.chargesAmount }}
+            {% if form.chargesAmount.help_text %}
+              <small class="form-text text-muted">{{ form.chargesAmount.help_text }}</small>
+            {% endif %}
+            {{ form.chargesAmount.errors }}
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="col-md-6">
+          <div class="form-group">
+            {{ form.totalAmount.label_tag }}
+            {{ form.totalAmount }}
+            {% if form.totalAmount.help_text %}
+              <small class="form-text text-muted">{{ form.totalAmount.help_text }}</small>
+            {% endif %}
+            {{ form.totalAmount.errors }}
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="col-md-4">
+          <div class="form-group">
+            {{ form.financialOperations.label_tag }}
+            {{ form.financialOperations }}
+            {% if form.financialOperations.help_text %}
+              <small class="form-text text-muted">{{ form.financialOperations.help_text }}</small>
+            {% endif %}
+            {{ form.financialOperations.errors }}
+          </div>
+        </div>
+        <div class="col-md-4">
+          <div class="form-group">
+            {{ form.chartOfAccounts.label_tag }}
+            {{ form.chartOfAccounts }}
+            {% if form.chartOfAccounts.help_text %}
+              <small class="form-text text-muted">{{ form.chartOfAccounts.help_text }}</small>
+            {% endif %}
+            {{ form.chartOfAccounts.errors }}
+          </div>
+        </div>
+        <div class="col-md-4">
+          <div class="form-group">
+            {{ form.cashAccount.label_tag }}
+            {{ form.cashAccount }}
+            {% if form.cashAccount.help_text %}
+              <small class="form-text text-muted">{{ form.cashAccount.help_text }}</small>
+            {% endif %}
+            {{ form.cashAccount.errors }}
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card-footer">
+      <button type="submit" class="btn btn-primary">
+        Adicionar
+      </button>
+      <a href="{% url opts|admin_urlname:'changelist' %}" class="btn btn-secondary">
+        Cancelar
+      </a>
+    </div>
+  </div>
+</form>
+{% endblock %}
+
+{% block extrajs %}
+{{ block.super }}
+<script src="{% static 'js/newrelease_billing_admin.js' %}"></script>
+{% endblock %}

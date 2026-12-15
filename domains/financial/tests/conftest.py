@@ -431,11 +431,14 @@ def _financial_transaction():
     )
 
 
-def _make_collection(unit, user, **overrides):
+def _make_collection(
+    unit, user, chart_account=None, **overrides
+):
     from domains.financial.models import Collection
 
     data = {
         "condominium": unit,
+        "title": "Taxa condominial",
         "billingDate": date(2026, 1, 5),
         "scope": date(2026, 1, 1),
         "originalValue": Decimal("1000.00"),
@@ -444,13 +447,16 @@ def _make_collection(unit, user, **overrides):
         "feesPercent": Decimal("1.00"),
         "chargesPercent": Decimal("0.50"),
         "discountAmount": Decimal("100.00"),
-        "fineAmount": Decimal("20.00"),
-        "interestAmount": Decimal("10.00"),
+        "fineAmount": Decimal("0.00"),
+        "interestAmount": Decimal("0.00"),
         "chargesAmount": Decimal("5.00"),
         "discountDeadline": date(2026, 1, 10),
         "dueDate": date(2099, 1, 10),
-        "totalAmount": Decimal("935.00"),
-        "balance": Decimal("935.00"),
+        "financialOperations": _financial_transaction_fixture(),
+        "chartOfAccounts": chart_account,
+        "cashAccount": None,
+        "totalAmount": Decimal("905.00"),
+        "balance": Decimal("905.00"),
         "status": Collection.Status.TO_BE_WON,
         "created_by": user,
         "updated_by": user,
@@ -460,17 +466,18 @@ def _make_collection(unit, user, **overrides):
 
 
 @pytest.fixture
-def _collection(_unit, _user):
-    return _make_collection(_unit, _user)
+def _collection(_unit, _chart_account, _user):
+    return _make_collection(_unit, _user, _chart_account)
 
 
 @pytest.fixture
-def _expired_collection(_unit, _user):
+def _expired_collection(_unit, _chart_account, _user):
     from domains.financial.models import Collection
 
     return _make_collection(
         _unit,
         _user,
+        _chart_account,
         billingDate=date(2026, 2, 5),
         scope=date(2026, 2, 1),
         originalValue=Decimal("100.00"),
@@ -491,46 +498,13 @@ def _expired_collection(_unit, _user):
 
 
 @pytest.fixture
-def _partial_collection(_unit, _user):
-    from domains.financial.models import Collection, Payment
+def _paid_collection(_unit, _chart_account, _user):
+    from domains.financial.models import Collection
 
     collection = _make_collection(
         _unit,
         _user,
-        billingDate=date(2026, 3, 5),
-        scope=date(2026, 3, 1),
-        discountPercent=None,
-        penaltyPercent=None,
-        feesPercent=None,
-        chargesPercent=None,
-        discountAmount=None,
-        fineAmount=None,
-        interestAmount=None,
-        chargesAmount=None,
-        discountDeadline=date(2026, 3, 10),
-        dueDate=date(2099, 3, 10),
-        totalAmount=Decimal("1000.00"),
-        balance=Decimal("600.00"),
-        status=Collection.Status.PARTIAL,
-    )
-    Payment.objects.create(
-        collection=collection,
-        financialTransaction=_financial_transaction_fixture(),
-        dateReceived=date(2026, 3, 10),
-        amountReceived=Decimal("400.00"),
-        created_by=_user,
-        updated_by=_user,
-    )
-    return collection
-
-
-@pytest.fixture
-def _paid_collection(_unit, _user):
-    from domains.financial.models import Collection, Payment
-
-    collection = _make_collection(
-        _unit,
-        _user,
+        _chart_account,
         billingDate=date(2026, 4, 5),
         scope=date(2026, 4, 1),
         originalValue=Decimal("100.00"),
@@ -548,14 +522,6 @@ def _paid_collection(_unit, _user):
         balance=Decimal("0.00"),
         status=Collection.Status.PAID,
     )
-    Payment.objects.create(
-        collection=collection,
-        financialTransaction=_financial_transaction_fixture(),
-        dateReceived=date(2026, 4, 10),
-        amountReceived=Decimal("100.00"),
-        created_by=_user,
-        updated_by=_user,
-    )
     return collection
 
 
@@ -565,42 +531,6 @@ def _financial_transaction_fixture():
     return FinancialTransaction.objects.get_or_create(
         description="Operação de teste"
     )[0]
-
-
-@pytest.fixture
-def _collection_credit(_collection, _user):
-    from domains.financial.models import CollectionCredit
-
-    credit = CollectionCredit.objects.create(
-        collection=_collection,
-        financialTransaction=_financial_transaction_fixture(),
-        creditDate=date(2026, 1, 15),
-        amountCredit=Decimal("100.00"),
-        created_by=_user,
-        updated_by=_user,
-    )
-    _collection.balance = Decimal("835.00")
-    _collection.status = _collection.Status.PARTIAL
-    _collection.save(update_fields=["balance", "status", "updated_at"])
-    return credit
-
-
-@pytest.fixture
-def _collection_payment(_collection, _user):
-    from domains.financial.models import Payment
-
-    payment = Payment.objects.create(
-        collection=_collection,
-        financialTransaction=_financial_transaction_fixture(),
-        dateReceived=date(2026, 1, 15),
-        amountReceived=Decimal("100.00"),
-        created_by=_user,
-        updated_by=_user,
-    )
-    _collection.balance = Decimal("835.00")
-    _collection.status = _collection.Status.PARTIAL
-    _collection.save(update_fields=["balance", "status", "updated_at"])
-    return payment
 
 
 @pytest.fixture

@@ -1,6 +1,6 @@
 from .financial_models import (
     Agreement, PaymentSlip, Cash, Collection, Shopping, Loan,
-    NewRelease, Payment, CollectionCredit, Apportionment, Receipt,
+    NewRelease, Apportionment,
     BankTransfer, AccountsPayable, AccountsPayablePayment,
     AccountsPayableAttachment, AccountsPayablePaymentAttachment,
     AccountsReceivable, AccountsReceivableReceipt,
@@ -15,10 +15,7 @@ __all__ = [
     "Shopping",
     "Loan",
     "NewRelease",
-    "Payment",
-    "CollectionCredit",
     "Apportionment",
-    "Receipt",
     "BankTransfer",
     "AccountsPayable",
     "AccountsPayablePayment",

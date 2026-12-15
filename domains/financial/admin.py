@@ -17,7 +17,6 @@ from django.utils.html import format_html, format_html_join
 from domains.financial.exceptions import (
     AccountsPayableError,
     AccountsReceivableError,
-    CollectionError,
 )
 from domains.financial.repositories import FinancialRepository
 from domains.residents.models import Resident
@@ -32,16 +31,14 @@ from .forms import (
     AccountsReceivableReceiptFormSet,
     AccountsReceivableReceiptInlineForm,
     CashForm,
-    CollectionCreditForm,
-    CollectionCreditFormSet,
     CollectionForm,
-    CollectionPaymentForm,
+    NewReleaseBillingForm,
     NewReleaseForm,
 )
 from .labels import paymaster_label
 from .models import (
-    Agreement, PaymentSlip, Cash, Collection, CollectionCredit, Shopping,
-    Loan, NewRelease, Payment, Apportionment, Receipt, BankTransfer,
+    Agreement, PaymentSlip, Cash, Collection, Shopping,
+    Loan, NewRelease, Apportionment, BankTransfer,
     AccountsPayable, AccountsPayablePayment,
     AccountsReceivable, AccountsReceivableReceipt,
 )
@@ -327,33 +324,6 @@ class CashAdmin(admin.ModelAdmin):
         return number_format(obj.value, 2, force_grouping=True)
 
 
-class CollectionCreditInline(admin.TabularInline):
-    """Créditos da cobrança, recalculados no ``save_formset``."""
-
-    model = CollectionCredit
-    form = CollectionCreditForm
-    formset = CollectionCreditFormSet
-    extra = 1
-    fields = ("financialTransaction", "creditDate", "amountCredit")
-    verbose_name = "Crédito"
-    verbose_name_plural = "Créditos"
-
-    def has_add_permission(self, request, obj=None):
-        if obj is not None and not CollectionService.can_settle(obj):
-            return False
-        return super().has_add_permission(request, obj)
-
-    def has_delete_permission(self, request, obj=None):
-        if obj is not None and not CollectionService.can_settle(obj):
-            return False
-        return super().has_delete_permission(request, obj)
-
-    def get_readonly_fields(self, request, obj=None):
-        if obj is not None and not CollectionService.can_settle(obj):
-            return [field.name for field in self.model._meta.fields]
-        return super().get_readonly_fields(request, obj)
-
-
 @admin.register(Collection)
 class CollectionAdmin(admin.ModelAdmin):
     """Administração do módulo 04. Cobranças.
@@ -364,11 +334,11 @@ class CollectionAdmin(admin.ModelAdmin):
     """
 
     form = CollectionForm
-    inlines = (CollectionCreditInline,)
     list_display = (
         "id",
         "condominium",
         "billingDate",
+        "title",
         "scope_display",
         "dueDate",
         "total_display",
@@ -384,11 +354,22 @@ class CollectionAdmin(admin.ModelAdmin):
         "condominium__condominium",
     )
     search_fields = (
+        "title",
         "condominium__unit_number",
         "condominium__tower",
         "condominium__condominium__name",
+        "financialOperations__description",
+        "chartOfAccounts__account_code",
+        "chartOfAccounts__account_name",
+        "cashAccount__cash_account",
+        "cashAccount__condominium__name",
     )
-    autocomplete_fields = ("condominium",)
+    autocomplete_fields = (
+        "condominium",
+        "financialOperations",
+        "chartOfAccounts",
+        "cashAccount",
+    )
     readonly_fields = (
         "billingDate",
         "discountAmount",
@@ -408,6 +389,9 @@ class CollectionAdmin(admin.ModelAdmin):
     list_select_related = (
         "condominium",
         "condominium__condominium",
+        "financialOperations",
+        "chartOfAccounts",
+        "cashAccount",
         "created_by",
         "updated_by",
     )
@@ -415,16 +399,14 @@ class CollectionAdmin(admin.ModelAdmin):
     ordering = ("-billingDate", "-id")
     actions = (
         "atualizar_cobranca",
-        "pagamento",
         "excluir_cobrancas",
     )
     save_on_top = True
 
-    # Jazzmin: a aba Auditoria deve ser a última, depois do inline Créditos.
+    # Jazzmin: a aba Auditoria deve ser a última.
     jazzmin_section_order = (
         "Principal",
         "Composição",
-        "Créditos",
         "Auditoria",
     )
 
@@ -435,9 +417,11 @@ class CollectionAdmin(admin.ModelAdmin):
                 "fields": (
                     "condominium",
                     "billingDate",
+                    "title",
                     "scope",
                     "originalValue",
                     "discountPercent",
+                    "discountDeadline",
                     "discountAmount",
                     "penaltyPercent",
                     "fineAmount",
@@ -445,8 +429,10 @@ class CollectionAdmin(admin.ModelAdmin):
                     "interestAmount",
                     "chargesPercent",
                     "chargesAmount",
-                    "discountDeadline",
                     "dueDate",
+                    "financialOperations",
+                    "chartOfAccounts",
+                    "cashAccount",
                     "totalAmount",
                     "balance",
                 ),
@@ -490,6 +476,9 @@ class CollectionAdmin(admin.ModelAdmin):
         return super().get_queryset(request).select_related(
             "condominium",
             "condominium__condominium",
+            "financialOperations",
+            "chartOfAccounts",
+            "cashAccount",
             "created_by",
             "updated_by",
         )
@@ -503,11 +492,7 @@ class CollectionAdmin(admin.ModelAdmin):
         if obj is not None:
             if not CollectionService.can_delete(obj):
                 return False
-            if (
-                obj.new_releases.exists()
-                or obj.payments.exists()
-                or obj.credits.exists()
-            ):
+            if obj.new_releases.exists():
                 return False
         return super().has_delete_permission(request, obj)
 
@@ -533,34 +518,12 @@ class CollectionAdmin(admin.ModelAdmin):
                     "Não é permitido excluir cobranças que não estejam em "
                     "'A vencer'."
                 )
-            if (
-                obj.new_releases.exists()
-                or obj.payments.exists()
-                or obj.credits.exists()
-            ):
+            if obj.new_releases.exists():
                 raise PermissionDenied(
-                    "Não é permitido excluir cobranças com lançamentos, "
-                    "créditos ou pagamentos vinculados."
+                    "Não é permitido excluir cobranças com lançamentos "
+                    "vinculados."
                 )
         super().delete_queryset(request, queryset)
-
-    def save_formset(self, request, form, formset, change):
-        instances = formset.save(commit=False)
-        for instance in formset.deleted_objects:
-            instance.delete()
-        for instance in instances:
-            if isinstance(instance, CollectionCredit):
-                if instance.pk is None:
-                    instance.created_by = request.user
-                instance.updated_by = request.user
-            instance.save()
-        formset.save_m2m()
-
-        if form.instance.pk:
-            CollectionService.recalculate(
-                form.instance,
-                user=request.user,
-            )
 
     @admin.action(
         description="Atualizar Cobrança",
@@ -583,72 +546,6 @@ class CollectionAdmin(admin.ModelAdmin):
             user=request.user,
         )
         self._report_results(request, results, "excluída(s)")
-
-    @admin.action(
-        description="Pagamento",
-        permissions=("change",),
-    )
-    def pagamento(self, request, queryset):
-        selected_ids = request.POST.getlist("_selected_action") or [
-            str(pk) for pk in queryset.values_list("pk", flat=True)
-        ]
-        collections = Collection.objects.filter(
-            pk__in=selected_ids
-        ).select_related(
-            "condominium",
-            "condominium__condominium",
-        ).order_by("id")
-
-        if "apply" in request.POST:
-            form = CollectionPaymentForm(
-                request.POST,
-                collections=collections,
-            )
-            if form.is_valid():
-                data = form.cleaned_data
-                try:
-                    CollectionService.register_payment(
-                        data["collection"],
-                        data["financialTransaction"],
-                        data["dateReceived"],
-                        data["amountReceived"],
-                        user=request.user,
-                    )
-                except CollectionError as exc:
-                    self.message_user(
-                        request,
-                        str(exc),
-                        messages.ERROR,
-                    )
-                else:
-                    self.message_user(
-                        request,
-                        "Pagamento registrado para a cobrança "
-                        f"#{data['collection'].pk}.",
-                        messages.SUCCESS,
-                    )
-                    return redirect(
-                        "admin:financial_collection_changelist"
-                    )
-        else:
-            form = CollectionPaymentForm(
-                collections=collections,
-                initial={"dateReceived": timezone.localdate()},
-            )
-
-        context = {
-            **self.admin_site.each_context(request),
-            "title": "Registrar pagamento",
-            "form": form,
-            "selected_ids": selected_ids,
-            "opts": self.model._meta,
-            "action": "pagamento",
-        }
-        return TemplateResponse(
-            request,
-            "admin/financial/collection_payment.html",
-            context,
-        )
 
     def _report_results(self, request, results, success_label):
         successes = [
@@ -1182,9 +1079,9 @@ class NewReleaseAdmin(admin.ModelAdmin):
 
     Edição e exclusão são permitidas somente em ``Lançamento``. ``Cobrança``
     fica bloqueada inclusive contra POST manipulado e ações em lote. A ação
-    ``Gerar cobrança`` seleciona a competência atual, cria a cobrança por
-    unidade, vincula os lançamentos e só então muda o status para ``Cobrança``,
-    reportando cada item.
+    ``Gerar Cobrança`` abre um formulário com os dados da cobrança, seleciona
+    a competência atual, cria a cobrança por unidade, vincula os lançamentos
+    e só então muda o status para ``Cobrança``, reportando cada item.
     """
 
     form = NewReleaseForm
@@ -1415,15 +1312,81 @@ class NewReleaseAdmin(admin.ModelAdmin):
         super().delete_queryset(request, queryset)
 
     @admin.action(
-        description="Gerar cobrança",
+        description="Gerar Cobrança",
         permissions=("change",),
     )
     def gerar_cobranca(self, request, queryset):
-        results = NewReleaseService.generate_billing(
-            list(queryset.values_list("pk", flat=True)),
-            user=request.user,
+        selected_ids = request.POST.getlist("_selected_action") or [
+            str(pk) for pk in queryset.values_list("pk", flat=True)
+        ]
+        valid_ids = []
+        for raw_id in selected_ids:
+            try:
+                valid_ids.append(int(raw_id))
+            except (TypeError, ValueError):
+                continue
+        releases = list(
+            NewRelease.objects.filter(pk__in=valid_ids)
+            .select_related(
+                "condominium",
+                "condominium__condominium",
+                "chartOfAccounts",
+            )
+            .order_by(
+                "condominium_id",
+                "scope",
+                "launchType",
+                "launchDate",
+                "pk",
+            )
         )
-        self._report_results(request, results, "cobrança gerada")
+
+        if "apply" in request.POST:
+            form = NewReleaseBillingForm(request.POST, releases=releases)
+            if form.is_valid():
+                data = form.cleaned_data
+                results = NewReleaseService.generate_billing(
+                    selected_ids,
+                    user=request.user,
+                    title=data.get("title") or "",
+                    discount_percent=data.get("discountPercent"),
+                    discount_amount=data.get("discountAmount"),
+                    penalty_percent=data.get("penaltyPercent"),
+                    fees_percent=data.get("feesPercent"),
+                    charges_percent=data.get("chargesPercent"),
+                    due_date=data.get("dueDate"),
+                    discount_deadline=data.get("discountDeadline"),
+                    financial_operation=data.get("financialOperations"),
+                    cash_account=data.get("cashAccount"),
+                    chart_of_accounts=data.get("chartOfAccounts"),
+                )
+                self._report_results(request, results, "cobrança gerada")
+                return redirect(
+                    "admin:financial_newrelease_changelist"
+                )
+        else:
+            form = NewReleaseBillingForm(releases=releases)
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": "Gerar cobrança",
+            "form": form,
+            "selected_ids": selected_ids,
+            "releases": releases,
+            "original_total": (
+                str(form.original_total)
+                if form.original_total is not None
+                else ""
+            ),
+            "today": timezone.localdate().isoformat(),
+            "opts": self.model._meta,
+            "action": "gerar_cobranca",
+        }
+        return TemplateResponse(
+            request,
+            "admin/financial/newrelease_billing.html",
+            context,
+        )
 
     @admin.action(
         description="Excluir lançamentos selecionados",
@@ -1482,44 +1445,8 @@ class NewReleaseAdmin(admin.ModelAdmin):
             return NewRelease.Status.LANCAMENTO.label
         return obj.get_status_display()
 
-@admin.register(Payment)
-class PaymentAdmin(admin.ModelAdmin):
-    """Pagamentos são criados somente pela ação 'Pagamento' da cobrança."""
-
-    list_display = (
-        "id",
-        "collection",
-        "financialTransaction",
-        "dateReceived",
-        "amountReceived",
-    )
-    list_select_related = ("collection", "financialTransaction")
-    readonly_fields = (
-        "collection",
-        "financialTransaction",
-        "dateReceived",
-        "amountReceived",
-        "created_by",
-        "updated_by",
-        "created_at",
-        "updated_at",
-    )
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
-
 @admin.register(Apportionment)
 class ApportionmentAdmin(admin.ModelAdmin):
-    pass
-
-@admin.register(Receipt)
-class ReceiptAdmin(admin.ModelAdmin):
     pass
 
 @admin.register(BankTransfer)

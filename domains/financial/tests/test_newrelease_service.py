@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -10,6 +10,7 @@ from domains.financial.exceptions import (
 )
 from domains.financial.models import Collection, NewRelease
 from domains.financial.services import NewReleaseService
+from domains.parameters.models import FinancialTransaction
 
 
 @pytest.mark.django_db
@@ -379,7 +380,9 @@ class TestNewReleaseGenerateBilling:
         created_by = _current_release.created_by_id
 
         results = NewReleaseService.generate_billing(
-            [_current_release.pk], user=_staff_user
+            [_current_release.pk],
+            user=_staff_user,
+            title="Cobrança teste",
         )
 
         assert results == [
@@ -393,6 +396,13 @@ class TestNewReleaseGenerateBilling:
 
         collection = _current_release.collection
         assert collection.condominium_id == _current_release.condominium_id
+        assert collection.financialOperations_id is not None
+        assert (
+            collection.chartOfAccounts_id
+            == _current_release.chartOfAccounts_id
+        )
+        assert collection.cashAccount is None
+        assert collection.title == "Cobrança teste"
         assert collection.scope == timezone.localdate().replace(day=1)
         assert collection.billingDate == timezone.localdate()
         assert collection.originalValue == Decimal("150.00")
@@ -440,10 +450,12 @@ class TestNewReleaseGenerateBilling:
         results = NewReleaseService.generate_billing(
             [release.pk for release in releases],
             user=_user,
+            title="Cobrança agregada",
         )
 
         assert all(result["success"] for result in results)
         collection = Collection.objects.get()
+        assert collection.title == "Cobrança agregada"
         assert collection.originalValue == Decimal("944.22")
         assert collection.totalAmount == Decimal("944.22")
         assert collection.balance == Decimal("944.22")
@@ -487,6 +499,7 @@ class TestNewReleaseGenerateBilling:
         results = NewReleaseService.generate_billing(
             [first.pk, second.pk],
             user=_user,
+            title="Cobrança",
         )
 
         assert all(result["success"] for result in results)
@@ -527,6 +540,7 @@ class TestNewReleaseGenerateBilling:
         results = NewReleaseService.generate_billing(
             [debit.pk, credit.pk],
             user=_user,
+            title="Cobrança",
         )
 
         assert all(result["success"] for result in results)
@@ -566,6 +580,7 @@ class TestNewReleaseGenerateBilling:
         results = NewReleaseService.generate_billing(
             [debit.pk, credit.pk],
             user=_user,
+            title="Cobrança",
         )
 
         assert [result["success"] for result in results] == [False, False]
@@ -606,6 +621,7 @@ class TestNewReleaseGenerateBilling:
         results = NewReleaseService.generate_billing(
             [selected.pk],
             user=_user,
+            title="Cobrança",
         )
 
         assert results[0]["success"] is True
@@ -637,7 +653,8 @@ class TestNewReleaseGenerateBilling:
         )
 
         results = NewReleaseService.generate_billing(
-            [release.pk], user=_user
+            [release.pk], user=_user,
+            title="Cobrança",
         )
 
         assert results[0]["success"] is False
@@ -665,7 +682,8 @@ class TestNewReleaseGenerateBilling:
         )
 
         results = NewReleaseService.generate_billing(
-            [release.pk], user=_user
+            [release.pk], user=_user,
+            title="Cobrança",
         )
 
         assert results[0]["success"] is False
@@ -692,7 +710,8 @@ class TestNewReleaseGenerateBilling:
         )
 
         results = NewReleaseService.generate_billing(
-            [release.pk], user=_user
+            [release.pk], user=_user,
+            title="Cobrança",
         )
 
         assert results[0]["success"] is True
@@ -720,7 +739,8 @@ class TestNewReleaseGenerateBilling:
         )
 
         results = NewReleaseService.generate_billing(
-            [release.pk], user=_user
+            [release.pk], user=_user,
+            title="Cobrança",
         )
 
         assert results[0]["success"] is False
@@ -736,7 +756,8 @@ class TestNewReleaseGenerateBilling:
         )
 
         results = NewReleaseService.generate_billing(
-            [_current_release.pk], user=_user
+            [_current_release.pk], user=_user,
+            title="Cobrança",
         )
 
         assert results[0]["success"] is False
@@ -747,7 +768,8 @@ class TestNewReleaseGenerateBilling:
 
     def test_rejects_missing_record(self, _user):
         results = NewReleaseService.generate_billing(
-            [999999], user=_user
+            [999999], user=_user,
+            title="Cobrança",
         )
 
         assert results == [
@@ -767,6 +789,7 @@ class TestNewReleaseGenerateBilling:
         results = NewReleaseService.generate_billing(
             [_current_release.pk, _billing_release.pk, 999999],
             user=_user,
+            title="Cobrança",
         )
 
         assert [result["success"] for result in results] == [
@@ -786,10 +809,12 @@ class TestNewReleaseGenerateBilling:
         self, _current_release, _user
     ):
         first = NewReleaseService.generate_billing(
-            [_current_release.pk], user=_user
+            [_current_release.pk], user=_user,
+            title="Cobrança",
         )
         second = NewReleaseService.generate_billing(
-            [_current_release.pk], user=_user
+            [_current_release.pk], user=_user,
+            title="Cobrança",
         )
 
         assert first[0]["success"] is True
@@ -819,6 +844,7 @@ class TestNewReleaseGenerateBilling:
         )
         Collection.objects.create(
             condominium=_unit,
+            title="Cobrança existente",
             billingDate=today,
             scope=today.replace(day=1),
             dueDate=today,
@@ -827,12 +853,21 @@ class TestNewReleaseGenerateBilling:
             totalAmount=Decimal("10.00"),
             balance=Decimal("10.00"),
             status=Collection.Status.TO_BE_WON,
+            financialOperations=(
+                FinancialTransaction.objects.order_by("id").first()
+                or FinancialTransaction.objects.create(
+                    description="Cobrança"
+                )
+            ),
+            chartOfAccounts=_chart_account,
+            cashAccount=None,
             created_by=_user,
             updated_by=_user,
         )
 
         results = NewReleaseService.generate_billing(
-            [release.pk], user=_user
+            [release.pk], user=_user,
+            title="Cobrança",
         )
 
         assert results[0]["success"] is False
@@ -840,6 +875,324 @@ class TestNewReleaseGenerateBilling:
         assert release.status == NewRelease.Status.LANCAMENTO
         assert release.collection_id is None
         assert Collection.objects.count() == 1
+
+    def test_applies_billing_options_and_recalculates(
+        self,
+        _current_release,
+        _user,
+        _financial_transaction,
+        _chart_account,
+        _cash_account,
+    ):
+        due_date = timezone.localdate() + timedelta(days=5)
+
+        results = NewReleaseService.generate_billing(
+            [_current_release.pk],
+            user=_user,
+            title="Taxa especial",
+            discount_percent="10,00",
+            penalty_percent="2,00",
+            fees_percent="1,00",
+            charges_percent="0,50",
+            due_date=due_date,
+            discount_deadline=due_date,
+            financial_operation=_financial_transaction,
+            cash_account=_cash_account,
+            chart_of_accounts=_chart_account,
+        )
+
+        assert results[0]["success"] is True
+        _current_release.refresh_from_db()
+        collection = _current_release.collection
+        assert collection.title == "Taxa especial"
+        assert collection.discountPercent == Decimal("10.00")
+        assert collection.discountAmount == Decimal("15.00")
+        assert collection.penaltyPercent == Decimal("2.00")
+        assert collection.fineAmount == Decimal("0.00")
+        assert collection.feesPercent == Decimal("1.00")
+        assert collection.interestAmount == Decimal("0.00")
+        assert collection.chargesPercent == Decimal("0.50")
+        assert collection.chargesAmount == Decimal("0.75")
+        assert collection.originalValue == Decimal("150.00")
+        assert collection.totalAmount == Decimal("135.75")
+        assert collection.balance == Decimal("135.75")
+        assert collection.dueDate == due_date
+        assert collection.discountDeadline == due_date
+        assert collection.status == Collection.Status.TO_BE_WON
+        assert (
+            collection.financialOperations_id
+            == _financial_transaction.pk
+        )
+        assert collection.cashAccount_id == _cash_account.pk
+        assert collection.chartOfAccounts_id == _chart_account.pk
+
+    def test_discount_amount_is_optional_and_overrides_percent(
+        self, _current_release, _user
+    ):
+        results = NewReleaseService.generate_billing(
+            [_current_release.pk],
+            user=_user,
+            title="Taxa com desconto fixo",
+            discount_percent="10,00",
+            discount_amount="20,00",
+        )
+
+        assert results[0]["success"] is True
+        _current_release.refresh_from_db()
+        collection = _current_release.collection
+        assert collection.title == "Taxa com desconto fixo"
+        assert collection.discountPercent is None
+        assert collection.discountAmount == Decimal("20.00")
+        assert collection.totalAmount == Decimal("130.00")
+        assert collection.balance == Decimal("130.00")
+
+    def test_discount_amount_zero_is_accepted(
+        self, _current_release, _user
+    ):
+        results = NewReleaseService.generate_billing(
+            [_current_release.pk],
+            user=_user,
+            title="Taxa sem desconto",
+            discount_amount="0,00",
+        )
+
+        assert results[0]["success"] is True
+        _current_release.refresh_from_db()
+        collection = _current_release.collection
+        assert collection.discountPercent is None
+        assert collection.discountAmount == Decimal("0.00")
+        assert collection.totalAmount == Decimal("150.00")
+
+    def test_discount_amount_greater_than_group_total_is_rejected(
+        self, _current_release, _user
+    ):
+        results = NewReleaseService.generate_billing(
+            [_current_release.pk],
+            user=_user,
+            title="Desconto inválido",
+            discount_amount="150,01",
+        )
+
+        assert results[0]["success"] is False
+        assert "maior que o valor original" in results[0]["reason"]
+        assert Collection.objects.count() == 0
+        _current_release.refresh_from_db()
+        assert _current_release.status == NewRelease.Status.LANCAMENTO
+
+    def test_negative_discount_amount_rejects_all_without_changes(
+        self, _current_release, _user
+    ):
+        results = NewReleaseService.generate_billing(
+            [_current_release.pk],
+            user=_user,
+            title="Desconto negativo",
+            discount_amount="-10,00",
+        )
+
+        assert results[0]["success"] is False
+        assert "não pode ser negativo" in results[0]["reason"]
+        assert Collection.objects.count() == 0
+        _current_release.refresh_from_db()
+        assert _current_release.status == NewRelease.Status.LANCAMENTO
+
+    def test_title_is_required(self, _current_release, _user):
+        results = NewReleaseService.generate_billing(
+            [_current_release.pk],
+            user=_user,
+        )
+
+        assert results[0]["success"] is False
+        assert results[0]["reason"] == "Informe o título da cobrança."
+        assert Collection.objects.count() == 0
+        _current_release.refresh_from_db()
+        assert _current_release.status == NewRelease.Status.LANCAMENTO
+
+    def test_overdue_applies_fine_and_proportional_interest(
+        self,
+        _unit,
+        _resident,
+        _chart_account,
+        _fund,
+        _user,
+    ):
+        today = timezone.localdate()
+        release = _make_release(
+            _unit,
+            _resident,
+            _chart_account,
+            _fund,
+            _user,
+            title="Taxa vencida",
+            value=Decimal("100.00"),
+            launch_date=today,
+        )
+        due_date = today - timedelta(days=15)
+
+        results = NewReleaseService.generate_billing(
+            [release.pk],
+            user=_user,
+            discount_percent="10,00",
+            penalty_percent="2,00",
+            fees_percent="6,00",
+            charges_percent="1,00",
+            due_date=due_date,
+            title="Cobrança",
+        )
+
+        assert results[0]["success"] is True
+        release.refresh_from_db()
+        collection = release.collection
+        assert collection.discountAmount == Decimal("10.00")
+        assert collection.fineAmount == Decimal("2.00")
+        assert collection.interestAmount == Decimal("3.00")
+        assert collection.chargesAmount == Decimal("1.00")
+        assert collection.totalAmount == Decimal("96.00")
+        assert collection.balance == Decimal("96.00")
+        assert collection.status == Collection.Status.EXPIRED
+
+    def test_discount_is_applied_regardless_of_deadline(
+        self,
+        _unit,
+        _resident,
+        _chart_account,
+        _fund,
+        _user,
+    ):
+        today = timezone.localdate()
+        release = _make_release(
+            _unit,
+            _resident,
+            _chart_account,
+            _fund,
+            _user,
+            title="Desconto sempre aplicado",
+            value=Decimal("100.00"),
+            launch_date=today,
+        )
+
+        results = NewReleaseService.generate_billing(
+            [release.pk],
+            user=_user,
+            discount_percent="10,00",
+            due_date=today + timedelta(days=10),
+            discount_deadline=today - timedelta(days=1),
+            title="Cobrança",
+        )
+
+        assert results[0]["success"] is True
+        release.refresh_from_db()
+        assert release.collection.discountAmount == Decimal("10.00")
+        assert release.collection.totalAmount == Decimal("90.00")
+
+    def test_invalid_percent_rejects_all_without_changes(
+        self, _current_release, _user
+    ):
+        results = NewReleaseService.generate_billing(
+            [_current_release.pk],
+            user=_user,
+            discount_percent="150,00",
+            title="Cobrança",
+        )
+
+        assert results == [
+            {
+                "id": _current_release.pk,
+                "success": False,
+                "reason": (
+                    "O % desconto deve estar entre 0 e 100."
+                ),
+            }
+        ]
+        assert Collection.objects.count() == 0
+        _current_release.refresh_from_db()
+        assert _current_release.status == NewRelease.Status.LANCAMENTO
+
+    def test_inactive_financial_operation_is_rejected(
+        self, _current_release, _user
+    ):
+        operation = FinancialTransaction.objects.create(
+            description="Operação inativa",
+            is_active=False,
+        )
+
+        results = NewReleaseService.generate_billing(
+            [_current_release.pk],
+            user=_user,
+            financial_operation=operation,
+            title="Cobrança",
+        )
+
+        assert results[0]["success"] is False
+        assert "operação financeira ativo" in results[0]["reason"]
+        assert Collection.objects.count() == 0
+        _current_release.refresh_from_db()
+        assert _current_release.status == NewRelease.Status.LANCAMENTO
+
+    def test_inactive_cash_account_is_rejected(
+        self, _current_release, _user, _cash_account
+    ):
+        _cash_account.is_active = False
+        _cash_account.save(update_fields=["is_active"])
+
+        results = NewReleaseService.generate_billing(
+            [_current_release.pk],
+            user=_user,
+            cash_account=_cash_account,
+            title="Cobrança",
+        )
+
+        assert results[0]["success"] is False
+        assert "conta de caixa ativo" in results[0]["reason"]
+        assert Collection.objects.count() == 0
+
+    def test_chart_of_account_must_match_group_condominium(
+        self,
+        _unit,
+        _resident,
+        _chart_account,
+        _fund,
+        _user,
+        _unit_other_condo,
+        _resident_other_condo,
+        _chart_account_other,
+        _fund_other,
+    ):
+        first = _make_release(
+            _unit,
+            _resident,
+            _chart_account,
+            _fund,
+            _user,
+            title="Unidade condomínio 1",
+            value=Decimal("100.00"),
+        )
+        second = _make_release(
+            _unit_other_condo,
+            _resident_other_condo,
+            _chart_account_other,
+            _fund_other,
+            _user,
+            title="Unidade condomínio 2",
+            value=Decimal("200.00"),
+        )
+
+        results = NewReleaseService.generate_billing(
+            [first.pk, second.pk],
+            user=_user,
+            chart_of_accounts=_chart_account,
+            title="Cobrança",
+        )
+
+        by_id = {result["id"]: result for result in results}
+        assert by_id[first.pk]["success"] is True
+        assert by_id[second.pk]["success"] is False
+        assert "plano de contas" in by_id[second.pk]["reason"]
+        assert Collection.objects.count() == 1
+        first.refresh_from_db()
+        second.refresh_from_db()
+        assert first.status == NewRelease.Status.COBRANCA
+        assert second.status == NewRelease.Status.LANCAMENTO
+        assert second.collection_id is None
 
 
 @pytest.mark.django_db

@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -6,10 +6,11 @@ from django.contrib import admin
 from django.contrib.admin.sites import AdminSite
 from django.test import RequestFactory
 from django.urls import reverse
+from django.utils import timezone
 
 from domains.financial.admin import NewReleaseAdmin, ScopeMonthFilter
 from domains.financial.forms import NewReleaseForm
-from domains.financial.models import NewRelease
+from domains.financial.models import Collection, NewRelease
 
 
 @pytest.mark.django_db
@@ -558,18 +559,92 @@ class TestNewReleaseAdminIntegration:
         assert response.status_code == 302
         assert not NewRelease.objects.filter(pk=pk).exists()
 
-    def test_action_generate_billing(
+    def _start_billing(self, client, *release_ids):
+        return client.post(
+            reverse("admin:financial_newrelease_changelist"),
+            {
+                "action": "gerar_cobranca",
+                "_selected_action": [str(pk) for pk in release_ids],
+                "select_across": "0",
+                "index": "0",
+            },
+        )
+
+    def test_action_generate_billing_opens_form(
         self, _client, _user, _current_release
     ):
         _client.force_login(_user)
+
+        response = self._start_billing(
+            _client, _current_release.pk
+        )
+
+        assert response.status_code == 200
+        assert (
+            "admin/financial/newrelease_billing.html"
+            in [template.name for template in response.templates]
+        )
+        form = response.context["form"]
+        assert form.initial.get("title") in (None, "")
+        assert form.fields["title"].required is True
+        assert form.fields["discountAmount"].required is False
+        assert form.fields["discountAmount"].disabled is False
+        assert form.initial["dueDate"] == timezone.localdate()
+        content = response.content.decode()
+        assert "Adicionar" in content
+        assert "newrelease_billing_admin.js" in content
+        for field in (
+            "title",
+            "discountPercent",
+            "discountAmount",
+            "penaltyPercent",
+            "fineAmount",
+            "feesPercent",
+            "interestAmount",
+            "chargesPercent",
+            "chargesAmount",
+            "dueDate",
+            "discountDeadline",
+            "financialOperations",
+            "chartOfAccounts",
+            "cashAccount",
+        ):
+            assert f'name="{field}"' in content
+        _current_release.refresh_from_db()
+        assert _current_release.status == NewRelease.Status.LANCAMENTO
+        assert Collection.objects.count() == 0
+
+    def test_action_generate_billing(
+        self,
+        _client,
+        _user,
+        _current_release,
+        _financial_transaction,
+        _chart_account,
+        _cash_account,
+    ):
+        _client.force_login(_user)
+        due_date = timezone.localdate() + timedelta(days=5)
 
         response = _client.post(
             reverse("admin:financial_newrelease_changelist"),
             {
                 "action": "gerar_cobranca",
+                "apply": "1",
                 "_selected_action": [str(_current_release.pk)],
                 "select_across": "0",
                 "index": "0",
+                "title": "Taxa especial",
+                "discountPercent": "10,00",
+                "penaltyPercent": "2,00",
+                "feesPercent": "1,00",
+                "chargesPercent": "0,50",
+                "dueDate": due_date.isoformat(),
+                "discountDeadline": due_date.isoformat(),
+                "financialOperations": _financial_transaction.pk,
+                "chartOfAccounts": _chart_account.pk,
+                "cashAccount": _cash_account.pk,
+                "totalAmount": "1,00",
             },
             follow=True,
         )
@@ -579,9 +654,101 @@ class TestNewReleaseAdminIntegration:
         assert _current_release.status == NewRelease.Status.COBRANCA
         assert _current_release.updated_by == _user
         assert _current_release.collection_id is not None
+        collection = _current_release.collection
         assert (
-            _current_release.collection.new_releases.count() == 1
+            collection.new_releases.count() == 1
         )
+        assert collection.title == "Taxa especial"
+        assert collection.discountPercent == Decimal("10.00")
+        assert collection.discountAmount == Decimal("15.00")
+        assert collection.penaltyPercent == Decimal("2.00")
+        assert collection.fineAmount == Decimal("0.00")
+        assert collection.feesPercent == Decimal("1.00")
+        assert collection.interestAmount == Decimal("0.00")
+        assert collection.chargesPercent == Decimal("0.50")
+        assert collection.chargesAmount == Decimal("0.75")
+        assert collection.totalAmount == Decimal("135.75")
+        assert collection.balance == Decimal("135.75")
+        assert collection.dueDate == due_date
+        assert collection.discountDeadline == due_date
+        assert (
+            collection.financialOperations_id
+            == _financial_transaction.pk
+        )
+        assert collection.cashAccount_id == _cash_account.pk
+        assert collection.status == Collection.Status.TO_BE_WON
+
+    def test_action_generate_billing_with_discount_amount(
+        self, _client, _user, _current_release
+    ):
+        _client.force_login(_user)
+
+        response = _client.post(
+            reverse("admin:financial_newrelease_changelist"),
+            {
+                "action": "gerar_cobranca",
+                "apply": "1",
+                "_selected_action": [str(_current_release.pk)],
+                "select_across": "0",
+                "index": "0",
+                "title": "Taxa com desconto fixo",
+                "discountAmount": "20,00",
+                "totalAmount": "1,00",
+            },
+            follow=True,
+        )
+
+        assert response.status_code == 200
+        _current_release.refresh_from_db()
+        assert _current_release.status == NewRelease.Status.COBRANCA
+        collection = _current_release.collection
+        assert collection.title == "Taxa com desconto fixo"
+        assert collection.discountAmount == Decimal("20.00")
+        assert collection.discountPercent is None
+        assert collection.totalAmount == Decimal("130.00")
+        assert collection.balance == Decimal("130.00")
+
+    def test_action_generate_billing_invalid_form_does_not_process(
+        self, _client, _user, _current_release
+    ):
+        _client.force_login(_user)
+
+        response = _client.post(
+            reverse("admin:financial_newrelease_changelist"),
+            {
+                "action": "gerar_cobranca",
+                "apply": "1",
+                "_selected_action": [str(_current_release.pk)],
+                "title": "Cobrança",
+                "discountPercent": "150,00",
+            },
+        )
+
+        assert response.status_code == 200
+        assert "discountPercent" in response.context["form"].errors
+        assert Collection.objects.count() == 0
+        _current_release.refresh_from_db()
+        assert _current_release.status == NewRelease.Status.LANCAMENTO
+
+    def test_action_generate_billing_requires_title(
+        self, _client, _user, _current_release
+    ):
+        _client.force_login(_user)
+
+        response = _client.post(
+            reverse("admin:financial_newrelease_changelist"),
+            {
+                "action": "gerar_cobranca",
+                "apply": "1",
+                "_selected_action": [str(_current_release.pk)],
+            },
+        )
+
+        assert response.status_code == 200
+        assert "title" in response.context["form"].errors
+        assert Collection.objects.count() == 0
+        _current_release.refresh_from_db()
+        assert _current_release.status == NewRelease.Status.LANCAMENTO
 
     def test_action_generate_billing_reports_blocked_items(
         self,
@@ -596,12 +763,14 @@ class TestNewReleaseAdminIntegration:
             reverse("admin:financial_newrelease_changelist"),
             {
                 "action": "gerar_cobranca",
+                "apply": "1",
                 "_selected_action": [
                     str(_current_release.pk),
                     str(_billing_release.pk),
                 ],
                 "select_across": "0",
                 "index": "0",
+                "title": "Cobrança em lote",
             },
             follow=True,
         )

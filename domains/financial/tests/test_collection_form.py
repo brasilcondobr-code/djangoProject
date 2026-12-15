@@ -1,47 +1,20 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
-from django.forms.models import inlineformset_factory
+from django import forms
 from django.utils import timezone
 
-from domains.financial.forms import (
-    CollectionCreditForm,
-    CollectionCreditFormSet,
-    CollectionForm,
-    CollectionPaymentForm,
-)
-from domains.financial.models import Collection, CollectionCredit
-
-
-def _credit_management_data(**row):
-    data = {
-        "credits-TOTAL_FORMS": "1",
-        "credits-INITIAL_FORMS": "0",
-        "credits-MIN_NUM_FORMS": "0",
-        "credits-MAX_NUM_FORMS": "1000",
-    }
-    data.update(
-        {f"credits-0-{name}": value for name, value in row.items()}
-    )
-    return data
-
-
-def _credit_formset(collection, data):
-    factory = inlineformset_factory(
-        Collection,
-        CollectionCredit,
-        form=CollectionCreditForm,
-        formset=CollectionCreditFormSet,
-        extra=1,
-        fields=("financialTransaction", "creditDate", "amountCredit"),
-    )
-    return factory(data=data, instance=collection)
+from domains.administrative.models import ChartOfAccount
+from domains.financial.forms import CollectionForm
+from domains.financial.models import Collection
+from domains.parameters.models import FinancialTransaction
 
 
 def _form_data(unit, **overrides):
     data = {
         "condominium": unit.pk,
+        "title": "Taxa condominial",
         "scope": "01-2026",
         "originalValue": "1.000,00",
         "discountPercent": "10,00",
@@ -50,6 +23,13 @@ def _form_data(unit, **overrides):
         "chargesPercent": "0,50",
         "discountDeadline": "2026-01-10",
         "dueDate": "2099-01-10",
+        "financialOperations": (
+            FinancialTransaction.objects.order_by("id").first().pk
+        ),
+        "chartOfAccounts": (
+            ChartOfAccount.objects.order_by("id").first().pk
+        ),
+        "cashAccount": "",
         "is_active": "on",
     }
     data.update(overrides)
@@ -59,17 +39,29 @@ def _form_data(unit, **overrides):
 @pytest.mark.django_db
 class TestCollectionForm:
 
+    @pytest.fixture(autouse=True)
+    def _relations(self, _chart_account, _financial_transaction):
+        pass
+
     def test_valid_form_normalizes_scope_and_values(self, _unit):
         form = CollectionForm(data=_form_data(_unit))
 
         assert form.is_valid(), form.errors
         cleaned = form.cleaned_data
+        assert cleaned["title"] == "Taxa condominial"
         assert cleaned["scope"] == date(2026, 1, 1)
         assert str(cleaned["originalValue"]) == "1000.00"
         assert str(cleaned["discountPercent"]) == "10.00"
         assert str(cleaned["penaltyPercent"]) == "2.00"
         assert str(cleaned["feesPercent"]) == "1.00"
         assert str(cleaned["chargesPercent"]) == "0.50"
+        assert cleaned["financialOperations"].pk == (
+            FinancialTransaction.objects.order_by("id").first().pk
+        )
+        assert cleaned["chartOfAccounts"].pk == (
+            ChartOfAccount.objects.order_by("id").first().pk
+        )
+        assert cleaned["cashAccount"] is None
 
     def test_new_form_defaults_scope_to_current_month(self):
         form = CollectionForm()
@@ -81,6 +73,24 @@ class TestCollectionForm:
         form = CollectionForm()
 
         assert form.instance.billingDate == timezone.localdate()
+
+    def test_title_is_required(self, _unit):
+        form = CollectionForm(data=_form_data(_unit, title=""))
+
+        assert not form.is_valid()
+        assert "title" in form.errors
+
+    def test_title_max_length_is_255(self):
+        form = CollectionForm()
+
+        assert form.fields["title"].max_length == 255
+        assert 'maxlength="255"' in str(form["title"])
+
+    def test_title_rejects_more_than_255_characters(self, _unit):
+        form = CollectionForm(data=_form_data(_unit, title="x" * 256))
+
+        assert not form.is_valid()
+        assert "title" in form.errors
 
     def test_discount_percent_is_limited_to_six_characters(self):
         form = CollectionForm()
@@ -100,8 +110,24 @@ class TestCollectionForm:
         form = CollectionForm(data=_form_data(_unit))
 
         assert form.is_valid(), form.errors
-        assert form.instance.totalAmount == Decimal("935.00")
-        assert form.instance.balance == Decimal("935.00")
+        assert form.instance.fineAmount == Decimal("0.00")
+        assert form.instance.interestAmount == Decimal("0.00")
+        assert form.instance.totalAmount == Decimal("905.00")
+        assert form.instance.balance == Decimal("905.00")
+
+    def test_clean_applies_fine_and_interest_when_overdue(self, _unit):
+        form = CollectionForm(
+            data=_form_data(
+                _unit,
+                dueDate=timezone.localdate() - timedelta(days=60),
+            )
+        )
+
+        assert form.is_valid(), form.errors
+        assert form.instance.fineAmount == Decimal("20.00")
+        assert form.instance.interestAmount == Decimal("20.00")
+        assert form.instance.totalAmount == Decimal("945.00")
+        assert form.instance.balance == Decimal("945.00")
 
     @pytest.mark.parametrize("raw_scope", ["2026-01", "1-2026", "13-2026"])
     def test_invalid_scope_formats(self, _unit, raw_scope):
@@ -142,10 +168,18 @@ class TestCollectionForm:
     def test_duplicate_combination_is_rejected_on_add(self, _unit, _user):
         Collection.objects.create(
             condominium=_unit,
+            title="Taxa condominial",
             billingDate=timezone.localdate(),
             scope=date(2026, 1, 1),
             discountDeadline=date(2026, 1, 10),
             dueDate=date(2099, 1, 10),
+            financialOperations=(
+                FinancialTransaction.objects.order_by("id").first()
+            ),
+            chartOfAccounts=(
+                ChartOfAccount.objects.order_by("id").first()
+            ),
+            cashAccount=None,
             created_by=_user,
             updated_by=_user,
         )
@@ -155,159 +189,119 @@ class TestCollectionForm:
         assert not form.is_valid()
         assert "Já existe uma cobrança" in str(form.non_field_errors())
 
+    def test_discount_deadline_is_placed_after_discount_percent(self):
+        fields = list(CollectionForm().fields)
+
+        assert (
+            fields.index("discountDeadline")
+            == fields.index("discountPercent") + 1
+        )
+
+    def test_fields_after_due_date(self):
+        fields = list(CollectionForm().fields)
+
+        due_date_index = fields.index("dueDate")
+        assert fields.index("financialOperations") == due_date_index + 1
+        assert fields.index("chartOfAccounts") == due_date_index + 2
+        assert fields.index("cashAccount") == due_date_index + 3
+
+    def test_required_financial_relations(self, _unit):
+        form = CollectionForm(
+            data=_form_data(
+                _unit,
+                financialOperations="",
+                chartOfAccounts="",
+            )
+        )
+
+        assert not form.is_valid()
+        assert "financialOperations" in form.errors
+        assert "chartOfAccounts" in form.errors
+
+    def test_chart_account_must_belong_to_unit_condominium(
+        self, _unit, _chart_account_other
+    ):
+        form = CollectionForm(
+            data=_form_data(
+                _unit,
+                chartOfAccounts=_chart_account_other.pk,
+            )
+        )
+
+        assert not form.is_valid()
+        assert "chartOfAccounts" in form.errors
+
+    def test_cash_account_is_optional(self, _unit):
+        form = CollectionForm(data=_form_data(_unit, cashAccount=""))
+
+        assert form.is_valid(), form.errors
+        assert form.cleaned_data["cashAccount"] is None
+
+    def test_cash_account_widget_is_select_and_optional(self):
+        form = CollectionForm()
+        field = form.fields["cashAccount"]
+
+        assert field.required is False
+        assert isinstance(field.widget, forms.Select)
+        assert not isinstance(field.widget, forms.TextInput)
+        html = str(form["cashAccount"])
+        assert "<select" in html
+        assert "999.999" not in field.help_text
+
+    def test_cash_account_accepts_registered_account(
+        self, _unit, _cash_account
+    ):
+        form = CollectionForm(
+            data=_form_data(_unit, cashAccount=_cash_account.pk)
+        )
+
+        assert form.is_valid(), form.errors
+        assert form.cleaned_data["cashAccount"] == _cash_account
+
+    def test_cash_account_rejects_invalid_content(self, _unit):
+        form = CollectionForm(data=_form_data(_unit, cashAccount="abc"))
+
+        assert not form.is_valid()
+        assert "cashAccount" in form.errors
+
+    def test_cash_account_must_belong_to_condominium(
+        self, _unit_other_condo, _chart_account_other, _cash_account
+    ):
+        form = CollectionForm(
+            data=_form_data(
+                _unit_other_condo,
+                chartOfAccounts=_chart_account_other.pk,
+                cashAccount=_cash_account.pk,
+            )
+        )
+
+        assert not form.is_valid()
+        assert "cashAccount" in form.errors
+
+    def test_inactive_cash_account_is_rejected(self, _unit, _cash_account):
+        _cash_account.is_active = False
+        _cash_account.save(update_fields=["is_active"])
+        form = CollectionForm(
+            data=_form_data(_unit, cashAccount=_cash_account.pk)
+        )
+
+        assert not form.is_valid()
+        assert "cashAccount" in form.errors
+
+    def test_cash_account_lists_registered_accounts(
+        self, _unit, _cash_account
+    ):
+        form = CollectionForm()
+        options = list(form.fields["cashAccount"].queryset)
+
+        assert _cash_account in options
+        html = str(form["cashAccount"])
+        assert f'value="{_cash_account.pk}"' in html
+        assert "cashAccountOptions" not in html
+
     def test_initial_values_are_formatted(self, _collection):
         form = CollectionForm(instance=_collection)
 
         assert form.initial["scope"] == "01-2026"
         assert form.initial["originalValue"] == "1.000,00"
         assert form.initial["discountPercent"] == "10,00"
-
-
-@pytest.mark.django_db
-class TestCollectionPaymentForm:
-
-    def test_valid_payment_within_balance(
-        self, _collection, _financial_transaction
-    ):
-        form = CollectionPaymentForm(
-            data={
-                "collection": _collection.pk,
-                "financialTransaction": _financial_transaction.pk,
-                "dateReceived": "2026-01-20",
-                "amountReceived": "400,00",
-            },
-            collections=Collection.objects.filter(pk=_collection.pk),
-        )
-
-        assert form.is_valid(), form.errors
-        assert str(form.cleaned_data["amountReceived"]) == "400.00"
-
-    def test_amount_above_balance_is_rejected(
-        self, _collection, _financial_transaction
-    ):
-        form = CollectionPaymentForm(
-            data={
-                "collection": _collection.pk,
-                "financialTransaction": _financial_transaction.pk,
-                "dateReceived": "2026-01-20",
-                "amountReceived": "1.000,00",
-            },
-            collections=Collection.objects.filter(pk=_collection.pk),
-        )
-
-        assert not form.is_valid()
-        assert "amountReceived" in form.errors
-
-    def test_zero_amount_is_rejected(
-        self, _collection, _financial_transaction
-    ):
-        form = CollectionPaymentForm(
-            data={
-                "collection": _collection.pk,
-                "financialTransaction": _financial_transaction.pk,
-                "dateReceived": "2026-01-20",
-                "amountReceived": "0,00",
-            },
-            collections=Collection.objects.filter(pk=_collection.pk),
-        )
-
-        assert not form.is_valid()
-        assert "amountReceived" in form.errors
-
-    def test_collection_queryset_is_restricted(
-        self, _collection, _financial_transaction
-    ):
-        form = CollectionPaymentForm(
-            collections=Collection.objects.none()
-        )
-
-        assert not form.fields["collection"].queryset.exists()
-
-    def test_amount_received_uses_same_mask_as_original_value(self):
-        payment_field = CollectionPaymentForm()["amountReceived"].field
-        payment_attrs = payment_field.widget.attrs
-        original_attrs = CollectionForm()["originalValue"].field.widget.attrs
-
-        for attr in ("class", "placeholder", "inputmode", "autocomplete"):
-            assert payment_attrs[attr] == original_attrs[attr]
-
-
-@pytest.mark.django_db
-class TestCollectionCreditForm:
-
-    def test_valid_credit(self, _financial_transaction):
-        form = CollectionCreditForm(
-            data={
-                "financialTransaction": _financial_transaction.pk,
-                "creditDate": "2026-01-20",
-                "amountCredit": "100,00",
-            }
-        )
-
-        assert form.is_valid(), form.errors
-        assert str(form.cleaned_data["amountCredit"]) == "100.00"
-
-    def test_zero_credit_is_rejected(self, _financial_transaction):
-        form = CollectionCreditForm(
-            data={
-                "financialTransaction": _financial_transaction.pk,
-                "creditDate": "2026-01-20",
-                "amountCredit": "0,00",
-            }
-        )
-
-        assert not form.is_valid()
-        assert "amountCredit" in form.errors
-
-    def test_credit_date_defaults_to_today(self, _financial_transaction):
-        form = CollectionCreditForm()
-
-        assert form.initial["creditDate"] == timezone.localdate()
-
-    def test_credit_fields_are_not_required(self):
-        form = CollectionCreditForm()
-
-        assert form.fields["financialTransaction"].required is False
-        assert form.fields["amountCredit"].required is False
-        assert "required" not in str(form["financialTransaction"])
-        assert "required" not in str(form["amountCredit"])
-
-    def test_empty_credit_row_is_accepted(self, _collection):
-        formset = _credit_formset(_collection, _credit_management_data())
-
-        assert formset.is_valid(), formset.errors
-        assert not formset.has_changed()
-
-    def test_credit_row_with_only_date_is_ignored(self, _collection):
-        data = _credit_management_data(
-            creditDate=timezone.localdate().isoformat()
-        )
-
-        formset = _credit_formset(_collection, data)
-
-        assert formset.is_valid(), formset.errors
-        assert not formset.has_changed()
-
-    def test_credit_row_with_operation_requires_amount(
-        self, _collection, _financial_transaction
-    ):
-        data = _credit_management_data(
-            financialTransaction=_financial_transaction.pk,
-            creditDate="2026-01-20",
-        )
-
-        formset = _credit_formset(_collection, data)
-
-        assert not formset.is_valid()
-        assert "amountCredit" in formset.forms[0].errors
-
-    def test_credit_row_with_amount_requires_operation(self, _collection):
-        data = _credit_management_data(
-            creditDate="2026-01-20",
-            amountCredit="100,00",
-        )
-
-        formset = _credit_formset(_collection, data)
-
-        assert not formset.is_valid()
-        assert "financialTransaction" in formset.forms[0].errors
