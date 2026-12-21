@@ -376,6 +376,22 @@ class TestCollectionEditing:
                 _collection, user=_user, is_new=False
             )
 
+    def test_edit_cannot_change_unit_with_linked_receivable(
+        self,
+        _collection,
+        _unit_two,
+        _accounts_receivable,
+        _user,
+    ):
+        _collection.accountsReceivable = _accounts_receivable
+        _collection.save(update_fields=["accountsReceivable"])
+        _collection.condominium = _unit_two
+
+        with pytest.raises(CollectionTransitionError):
+            CollectionService.save_instance(
+                _collection, user=_user, is_new=False
+            )
+
 
 @pytest.mark.django_db
 class TestCollectionDeletion:
@@ -398,6 +414,15 @@ class TestCollectionDeletion:
     ):
         _billing_release.collection = _collection
         _billing_release.save(update_fields=["collection"])
+
+        with pytest.raises(CollectionTransitionError):
+            CollectionService.delete_instance(_collection, user=_user)
+
+    def test_delete_blocked_by_linked_receivable(
+        self, _collection, _accounts_receivable, _user
+    ):
+        _collection.accountsReceivable = _accounts_receivable
+        _collection.save(update_fields=["accountsReceivable"])
 
         with pytest.raises(CollectionTransitionError):
             CollectionService.delete_instance(_collection, user=_user)

@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from django import forms
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.forms.models import inlineformset_factory
 from django.utils import timezone
@@ -396,6 +397,130 @@ class TestAccountsReceivableForm:
         receivable = form.save()
 
         assert receivable.attachments.count() == 1
+
+    def test_receivable_collection_field_is_searchable_multiselect(
+        self, _collection, _collection_two
+    ):
+        form = _make_form()
+        field = form.fields["receivableCollection"]
+
+        assert field.required is False
+        assert isinstance(field.widget, forms.SelectMultiple)
+        assert field.widget.attrs["data-placeholder"]
+        rendered = field.widget.render(
+            "receivableCollection", field.queryset.values_list("pk", flat=True)
+        )
+        assert "<select" in rendered
+        assert 'multiple' in rendered
+        assert 'data-placeholder="Selecione as cobranças cadastradas"' in rendered
+        choices = list(field.queryset)
+        assert _collection in choices
+        assert _collection_two in choices
+        label = field.label_from_instance(_collection)
+        assert _collection.title in label
+        assert str(_collection.condominium) in label
+        assert "905,00" in label
+
+    def test_initial_composition_lists_linked_collections(
+        self, _accounts_receivable, _collection
+    ):
+        _collection.accountsReceivable = _accounts_receivable
+        _collection.save(update_fields=["accountsReceivable"])
+
+        form = AccountsReceivableForm(instance=_accounts_receivable)
+
+        assert form.initial["receivableCollection"] == [_collection.pk]
+
+    def test_form_accepts_compatible_collection(
+        self,
+        _condo,
+        _entity,
+        _chart_account,
+        _financial_transaction,
+        _collection,
+    ):
+        form = _make_form(
+            data=_form_data(
+                _condo,
+                _entity,
+                _chart_account,
+                _financial_transaction,
+                receivableCollection=[_collection.pk],
+            )
+        )
+
+        assert form.is_valid(), form.errors
+        assert list(form.cleaned_data["receivableCollection"]) == [
+            _collection
+        ]
+
+    def test_form_rejects_collection_from_other_condominium(
+        self,
+        _condo,
+        _entity,
+        _chart_account,
+        _financial_transaction,
+        _collection_other_condo,
+    ):
+        form = _make_form(
+            data=_form_data(
+                _condo,
+                _entity,
+                _chart_account,
+                _financial_transaction,
+                receivableCollection=[_collection_other_condo.pk],
+            )
+        )
+
+        assert not form.is_valid()
+        assert "receivableCollection" in form.errors
+
+    def test_form_rejects_collection_linked_to_other_receivable(
+        self,
+        _condo,
+        _entity,
+        _chart_account,
+        _financial_transaction,
+        _partial_accounts_receivable,
+        _collection,
+    ):
+        _collection.accountsReceivable = _partial_accounts_receivable
+        _collection.save(update_fields=["accountsReceivable"])
+        form = _make_form(
+            data=_form_data(
+                _condo,
+                _entity,
+                _chart_account,
+                _financial_transaction,
+                receivableCollection=[_collection.pk],
+            )
+        )
+
+        assert not form.is_valid()
+        assert "receivableCollection" in form.errors
+        assert "outra conta a receber" in str(
+            form.errors["receivableCollection"]
+        )
+
+    def test_form_rejects_nonexistent_collection(
+        self,
+        _condo,
+        _entity,
+        _chart_account,
+        _financial_transaction,
+    ):
+        form = _make_form(
+            data=_form_data(
+                _condo,
+                _entity,
+                _chart_account,
+                _financial_transaction,
+                receivableCollection=["999999"],
+            )
+        )
+
+        assert not form.is_valid()
+        assert "receivableCollection" in form.errors
 
 
 @pytest.mark.django_db

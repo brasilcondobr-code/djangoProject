@@ -64,14 +64,20 @@ class TestAccountsReceivableAdminConfiguration:
             "is_active",
         )
 
-    def test_fieldsets_have_two_sections(self):
+    def test_fieldsets_have_three_sections(self):
         names = [fieldset[0] for fieldset in self.model_admin.fieldsets]
 
-        assert names == ["Principal", "Auditoria"]
+        assert names == ["Principal", "Composição", "Auditoria"]
+
+    def test_composition_fieldset_has_selection_and_table(self):
+        fields = self.model_admin.fieldsets[1][1]["fields"]
+
+        assert fields == ("receivableCollection", "composition_table")
 
     def test_jazzmin_section_order(self):
         assert self.model_admin.jazzmin_section_order == (
             "Principal",
+            "Composição",
             "Recebimento",
             "Auditoria",
         )
@@ -85,6 +91,7 @@ class TestAccountsReceivableAdminConfiguration:
             "balance",
             "status_display",
             "errorStatus",
+            "composition_table",
             "created_by",
             "updated_by",
         ):
@@ -127,6 +134,47 @@ class TestAccountsReceivableAdminConfiguration:
 
         assert self.model_admin.scope_display(receivable) == "-"
         assert self.model_admin.total_display(receivable) == "-"
+        assert self.model_admin.composition_table() == "-"
+        assert self.model_admin.composition_table(receivable) == "-"
+
+    def test_composition_table_without_collections(
+        self, _accounts_receivable
+    ):
+        html = self.model_admin.composition_table(
+            _accounts_receivable
+        )
+
+        assert "Nenhuma cobrança vinculada." in html
+
+    def test_composition_table_lists_linked_collections(
+        self, _accounts_receivable, _collection, _collection_two
+    ):
+        _collection.accountsReceivable = _accounts_receivable
+        _collection.save(update_fields=["accountsReceivable"])
+        _collection_two.accountsReceivable = _accounts_receivable
+        _collection_two.save(update_fields=["accountsReceivable"])
+
+        html = self.model_admin.composition_table(
+            _accounts_receivable
+        )
+
+        assert 'id="receivableCollection"' in html
+        assert "table-responsive" in html
+        assert "<th>ID</th>" in html
+        assert "<th>Condomínio/Unidade</th>" in html
+        assert "<th>Data da cobrança</th>" in html
+        assert "<th>Competência</th>" in html
+        assert "<th>Título</th>" in html
+        assert "<th>Valor</th>" in html
+        assert f"<td>{_collection.pk}</td>" in html
+        assert "Taxa condominial" in html
+        assert "Fundo de reserva" in html
+        assert "05/01/2026" in html
+        assert "Janeiro/2026" in html
+        assert "905,00" in html
+        assert "text-truncate" in html
+        assert "aria-label=" in html
+        assert 'title="Taxa condominial"' in html
 
     def test_file_method_lists_attachments(
         self, _accounts_receivable, _user
@@ -210,6 +258,17 @@ class TestAccountsReceivableAdminPermissions:
             request, receivable
         ) is False
 
+    def test_receivable_with_collection_cannot_be_deleted(
+        self, _user, _accounts_receivable, _collection
+    ):
+        _collection.accountsReceivable = _accounts_receivable
+        _collection.save(update_fields=["accountsReceivable"])
+        request = self._request(_user)
+
+        assert self.model_admin.has_delete_permission(
+            request, _accounts_receivable
+        ) is False
+
     def test_staff_without_permission_cannot_change(
         self, _staff_user, _accounts_receivable
     ):
@@ -283,6 +342,8 @@ class TestAccountsReceivableAdminIntegration:
         assert response.status_code == 200
         content = response.content.decode()
         assert "accounts_receivable_admin.js" in content
+        assert "Composição" in content
+        assert 'name="receivableCollection"' in content
         assert "Recebimento" in content
         assert "Auditoria" in content
         expected_date = date_format(
@@ -290,7 +351,9 @@ class TestAccountsReceivableAdminIntegration:
         )
         assert expected_date in content
 
-    def test_tab_order_places_auditoria_last(self, _client, _user):
+    def test_tab_order_places_composicao_after_principal(
+        self, _client, _user
+    ):
         _client.force_login(_user)
 
         response = _client.get(
@@ -300,7 +363,8 @@ class TestAccountsReceivableAdminIntegration:
         assert response.status_code == 200
         content = response.content.decode()
         nav = content.split('id="jazzy-tabs"', 1)[1].split("</ul>", 1)[0]
-        assert nav.index("Principal") < nav.index("Recebimento")
+        assert nav.index("Principal") < nav.index("Composição")
+        assert nav.index("Composição") < nav.index("Recebimento")
         assert nav.index("Recebimento") < nav.index("Auditoria")
 
     def test_add_sets_server_fields(
@@ -461,6 +525,178 @@ class TestAccountsReceivableAdminIntegration:
             for error in formset.non_form_errors()
         )
 
+    def test_add_with_collection_links_collection(
+        self,
+        _client,
+        _user,
+        _condo,
+        _entity,
+        _chart_account,
+        _financial_transaction,
+        _collection,
+    ):
+        _client.force_login(_user)
+
+        response = _client.post(
+            reverse("admin:financial_accountsreceivable_add"),
+            self._payload(
+                _condo,
+                _entity,
+                _chart_account,
+                _financial_transaction,
+                receivableCollection=[_collection.pk],
+            ),
+        )
+
+        assert response.status_code == 302, response.content
+        receivable = AccountsReceivable.objects.get(
+            scope=date(2026, 5, 1)
+        )
+        _collection.refresh_from_db()
+        assert _collection.accountsReceivable_id == receivable.pk
+        assert _collection.updated_by == _user
+
+    def test_add_rejects_collection_from_other_condominium(
+        self,
+        _client,
+        _user,
+        _condo,
+        _entity,
+        _chart_account,
+        _financial_transaction,
+        _collection_other_condo,
+    ):
+        _client.force_login(_user)
+
+        response = _client.post(
+            reverse("admin:financial_accountsreceivable_add"),
+            self._payload(
+                _condo,
+                _entity,
+                _chart_account,
+                _financial_transaction,
+                receivableCollection=[_collection_other_condo.pk],
+            ),
+        )
+
+        assert response.status_code == 200
+        errors = response.context["adminform"].form.errors
+        assert "receivableCollection" in errors
+        assert not AccountsReceivable.objects.filter(
+            scope=date(2026, 5, 1)
+        ).exists()
+        _collection_other_condo.refresh_from_db()
+        assert _collection_other_condo.accountsReceivable_id is None
+
+    def test_add_rejects_manipulated_collection_id(
+        self,
+        _client,
+        _user,
+        _condo,
+        _entity,
+        _chart_account,
+        _financial_transaction,
+    ):
+        _client.force_login(_user)
+
+        response = _client.post(
+            reverse("admin:financial_accountsreceivable_add"),
+            self._payload(
+                _condo,
+                _entity,
+                _chart_account,
+                _financial_transaction,
+                receivableCollection=["999999", "invalido"],
+            ),
+        )
+
+        assert response.status_code == 200
+        errors = response.context["adminform"].form.errors
+        assert "receivableCollection" in errors
+        assert not AccountsReceivable.objects.filter(
+            scope=date(2026, 5, 1)
+        ).exists()
+
+    def test_change_links_and_unlinks_collection_without_deleting(
+        self,
+        _client,
+        _user,
+        _accounts_receivable,
+        _financial_transaction,
+        _collection,
+    ):
+        _client.force_login(_user)
+        url = reverse(
+            "admin:financial_accountsreceivable_change",
+            args=[_accounts_receivable.pk],
+        )
+        payload = self._payload(
+            _accounts_receivable.condominium,
+            _accounts_receivable.paymaster,
+            _accounts_receivable.chartOfAccounts,
+            _financial_transaction,
+            receivableCollection=[_collection.pk],
+        )
+
+        response = _client.post(url, payload)
+
+        assert response.status_code == 302, response.content
+        _collection.refresh_from_db()
+        assert (
+            _collection.accountsReceivable_id
+            == _accounts_receivable.pk
+        )
+
+        payload = self._payload(
+            _accounts_receivable.condominium,
+            _accounts_receivable.paymaster,
+            _accounts_receivable.chartOfAccounts,
+            _financial_transaction,
+            receivableCollection=[],
+        )
+        response = _client.post(url, payload)
+
+        assert response.status_code == 302, response.content
+        _collection.refresh_from_db()
+        assert _collection.accountsReceivable_id is None
+        assert _collection.pk is not None
+
+    def test_change_rejects_collection_linked_to_other_receivable(
+        self,
+        _client,
+        _user,
+        _accounts_receivable,
+        _partial_accounts_receivable,
+        _financial_transaction,
+        _collection,
+    ):
+        _collection.accountsReceivable = _partial_accounts_receivable
+        _collection.save(update_fields=["accountsReceivable"])
+        _client.force_login(_user)
+
+        response = _client.post(
+            reverse(
+                "admin:financial_accountsreceivable_change",
+                args=[_accounts_receivable.pk],
+            ),
+            self._payload(
+                _accounts_receivable.condominium,
+                _accounts_receivable.paymaster,
+                _accounts_receivable.chartOfAccounts,
+                _financial_transaction,
+                receivableCollection=[_collection.pk],
+            ),
+        )
+
+        assert response.status_code == 200
+        errors = response.context["adminform"].form.errors
+        assert "receivableCollection" in errors
+        _collection.refresh_from_db()
+        assert (
+            _collection.accountsReceivable_id
+            == _partial_accounts_receivable.pk
+        )
+
     def test_change_page_renders(
         self,
         _client,
@@ -479,7 +715,33 @@ class TestAccountsReceivableAdminIntegration:
         assert response.status_code == 200
         content = response.content.decode()
         assert 'name="originalValue"' in content
+        assert 'name="receivableCollection"' in content
         assert "receipts-TOTAL_FORMS" in content
+
+    def test_change_page_composition_lists_linked_collections(
+        self,
+        _client,
+        _user,
+        _accounts_receivable,
+        _collection,
+    ):
+        _collection.accountsReceivable = _accounts_receivable
+        _collection.save(update_fields=["accountsReceivable"])
+        _client.force_login(_user)
+
+        response = _client.get(
+            reverse(
+                "admin:financial_accountsreceivable_change",
+                args=[_accounts_receivable.pk],
+            )
+        )
+
+        assert response.status_code == 200
+        content = response.content.decode()
+        assert 'id="receivableCollection"' in content
+        assert "Taxa condominial" in content
+        assert "Janeiro/2026" in content
+        assert "905,00" in content
 
     def test_change_page_renders_read_only_for_received(
         self,
@@ -498,7 +760,9 @@ class TestAccountsReceivableAdminIntegration:
 
         assert response.status_code == 200
         content = response.content.decode()
+        assert "Composição" in content
         assert "Recebimento" in content
+        assert 'name="receivableCollection"' not in content
         assert 'name="receipts-0-financialTransaction"' not in content
 
     def test_change_page_displays_account_attachments(

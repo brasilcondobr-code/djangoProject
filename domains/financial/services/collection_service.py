@@ -392,6 +392,17 @@ class CollectionService:
                     "Selecione uma conta de caixa ativa."
                 )
 
+        if instance.condominium_id and instance.accountsReceivable_id:
+            if (
+                getattr(instance.condominium, "condominium_id", None)
+                and instance.accountsReceivable.condominium_id
+                != instance.condominium.condominium_id
+            ):
+                raise CollectionValidationError(
+                    "A conta a receber vinculada deve pertencer ao mesmo "
+                    "condomínio da unidade selecionada."
+                )
+
     @staticmethod
     def _apply_values(instance, discount_amount=None):
         instance.scope = CollectionService.normalize_scope(instance.scope)
@@ -530,6 +541,14 @@ class CollectionService:
                     "Não é possível alterar a unidade de uma cobrança que "
                     "possui lançamentos vinculados."
                 )
+            if (
+                instance.condominium_id != locked.condominium_id
+                and locked.accountsReceivable_id
+            ):
+                raise CollectionTransitionError(
+                    "Não é possível alterar a unidade de uma cobrança "
+                    "vinculada a uma conta a receber."
+                )
 
             instance.billingDate = locked.billingDate
             instance.created_by_id = locked.created_by_id
@@ -598,6 +617,11 @@ class CollectionService:
             raise CollectionTransitionError(
                 "A cobrança possui lançamentos vinculados e não pode ser "
                 "excluída."
+            )
+        if locked.accountsReceivable_id:
+            raise CollectionTransitionError(
+                "A cobrança está vinculada a uma conta a receber e não pode "
+                "ser excluída."
             )
 
     @staticmethod

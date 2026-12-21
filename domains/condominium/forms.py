@@ -48,6 +48,10 @@ class CondominiumFormAdmin(forms.ModelForm):
             'address': forms.Select(attrs={
                 'class': 'mask-address form-control select2',
             }),
+            'file': forms.ClearableFileInput(attrs={
+                'class': 'form-control',
+                'accept': '.jpg,.jpeg,.png,.bmp',
+            }),
         }
 
         labels = {
@@ -60,6 +64,7 @@ class CondominiumFormAdmin(forms.ModelForm):
             'type_condominium': 'Tipo',
             'struction_condominium': 'Tipo de Condomínio',
             'address': 'Endereço',
+            'file': 'Logotipo',
         }
 
         help_texts = {
@@ -72,6 +77,11 @@ class CondominiumFormAdmin(forms.ModelForm):
             'type_condominium': 'Selecione a classificação do tipo de condomínio.',
             'struction_condominium': 'Selecione a estrutura física do condomínio.',
             'address': 'Endereço cadastrado do condomínio.',
+            'file': (
+                'Arquivo obrigatório. Formatos aceitos: .jpg, .jpeg, .png e '
+                '.bmp. Tamanho máximo: 10 MB. Dimensões máximas: 512x512 '
+                'pixels.'
+            ),
         }
 
         error_messages = {
@@ -100,6 +110,9 @@ class CondominiumFormAdmin(forms.ModelForm):
             },
             'address': {
                 'required': 'O endereço é obrigatório.',
+            },
+            'file': {
+                'required': 'O arquivo do documento é obrigatório.',
             },
         }
 

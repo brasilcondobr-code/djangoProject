@@ -13,6 +13,7 @@ from django.utils.html import format_html, format_html_join
 from domains.administrative.models import CashAccount, ChartOfAccount
 from domains.financial.exceptions import (
     AccountsPayableValidationError,
+    AccountsReceivableError,
     AccountsReceivableValidationError,
     CashValidationError,
     CollectionValidationError,
@@ -2241,8 +2242,49 @@ def validate_accounts_receivable_files(files):
         raise forms.ValidationError(errors)
 
 
+class ReceivableCollectionField(forms.ModelMultipleChoiceField):
+    """Seleção múltipla e pesquisável de cobranças da conta a receber."""
+
+    def label_from_instance(self, obj):
+        billing_date = (
+            obj.billingDate.strftime("%d/%m/%Y")
+            if obj.billingDate
+            else "-"
+        )
+        scope = obj.scope.strftime("%m/%Y") if obj.scope else "-"
+        value = (
+            number_format(obj.totalAmount, 2, force_grouping=True)
+            if obj.totalAmount is not None
+            else "-"
+        )
+        return (
+            f"#{obj.pk} - {obj.condominium} - {billing_date} - {scope} - "
+            f"{obj.title} - {value}"
+        )
+
+
 class AccountsReceivableForm(forms.ModelForm):
     """Formulário do módulo 13. Contas a Receber."""
+
+    receivableCollection = ReceivableCollectionField(
+        label="Cobranças",
+        required=False,
+        queryset=Collection.objects.none(),
+        widget=forms.SelectMultiple(
+            attrs={
+                "class": "form-control",
+                "data-placeholder": "Selecione as cobranças cadastradas",
+            }
+        ),
+        help_text=(
+            "Selecione as cobranças do mesmo condomínio que devem ser "
+            "associadas à conta a receber."
+        ),
+        error_messages={
+            "invalid_choice": "Selecione cobranças válidas.",
+            "invalid_list": "Informe uma lista de cobranças válidas.",
+        },
+    )
 
     scope = forms.CharField(
         label="Competência",
@@ -2453,6 +2495,10 @@ class AccountsReceivableForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
+        self.fields["receivableCollection"].queryset = (
+            Collection.objects.select_related("condominium")
+        )
+
         today = timezone.localdate()
         if self.instance and not self.instance.pk:
             # Exibe a data atual no formulário de inclusão. O valor
@@ -2472,6 +2518,9 @@ class AccountsReceivableForm(forms.ModelForm):
         if self.instance and self.instance.pk:
             if self.instance.scope:
                 self.initial["scope"] = self.instance.scope.strftime("%m-%Y")
+            self.initial["receivableCollection"] = list(
+                self.instance.collections.values_list("pk", flat=True)
+            )
             for field in (
                 "originalValue",
                 "discountPercent",
@@ -2615,6 +2664,16 @@ class AccountsReceivableForm(forms.ModelForm):
                     "entidade pagadora, título, data de registro, "
                     "vencimento e competência.",
                 )
+
+        if "receivableCollection" not in self.errors:
+            try:
+                AccountsReceivableService.validate_collection_selection(
+                    self.instance,
+                    cleaned_data.get("receivableCollection") or [],
+                    condominium=condominium,
+                )
+            except AccountsReceivableError as exc:
+                self.add_error("receivableCollection", str(exc))
 
         self._refresh_calculated_values(cleaned_data)
 

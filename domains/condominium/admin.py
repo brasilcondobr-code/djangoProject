@@ -1,5 +1,6 @@
 from django.contrib import admin
 
+from domains.condominium.forms import CondominiumFormAdmin
 from domains.condominium.models import Condominium, Collaborator, TypesCollaborator
 from domains.condominium.services import CondominiumService, CollaboratorService
 from shared.admin import BaseModelAdmin
@@ -7,9 +8,42 @@ from shared.admin import BaseModelAdmin
 
 @admin.register(Condominium)
 class CondominiumAdmin(BaseModelAdmin):
+    form = CondominiumFormAdmin
     list_display = ('code', 'name', 'cnpj', 'state_registration', 'municipal_registration', 'type_condominium', 'address', 'is_active')
     search_fields = ('name', 'code', 'cnpj')
     list_filter = ('code', 'is_active')
+    readonly_fields = ('created_by', 'updated_by', 'created_at', 'updated_at')
+    jazzmin_section_order = ('Principal', 'Auditoria')
+    fieldsets = (
+        ('Principal', {
+            'fields': (
+                'code',
+                'name',
+                'cnpj',
+                'state_registration',
+                'municipal_registration',
+                'type_condominium',
+                'struction_condominium',
+                'address',
+                'file',
+            ),
+        }),
+        ('Auditoria', {
+            'fields': (
+                'is_active',
+                'created_by',
+                'updated_by',
+                'created_at',
+                'updated_at',
+            ),
+        }),
+    )
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.created_by = request.user
+        obj.updated_by = request.user
+        super().save_model(request, obj, form, change)
 
     class Media:
         js = (

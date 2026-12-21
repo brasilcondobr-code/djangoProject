@@ -16,6 +16,7 @@ from domains.financial.models import (
     AccountsReceivableAttachment,
     AccountsReceivableReceipt,
     AccountsReceivableReceiptAttachment,
+    Collection,
 )
 from domains.financial.repositories import FinancialRepository
 from domains.financial.validators import (
@@ -355,6 +356,196 @@ class AccountsReceivableService:
         )
 
     @staticmethod
+    def _assert_composition_editable(accounts_receivable):
+        if not accounts_receivable or not accounts_receivable.pk:
+            return
+        try:
+            locked = AccountsReceivable.objects.get(
+                pk=accounts_receivable.pk
+            )
+        except AccountsReceivable.DoesNotExist:
+            raise AccountsReceivableValidationError(
+                "Conta a receber não encontrada."
+            )
+        if not AccountsReceivableService.can_edit(locked):
+            reason = (
+                "inativa"
+                if not locked.is_active
+                else "bloqueada pelo status "
+                f"'{locked.get_status_display()}'"
+            )
+            raise AccountsReceivableTransitionError(
+                "Somente contas a receber ativas em 'A vencer' podem ter a "
+                f"composição editada. Conta {reason}."
+            )
+
+    @staticmethod
+    def _validate_collection_selection(
+        accounts_receivable, collections, condominium=None
+    ):
+        collections = list(collections or [])
+        if not collections:
+            return []
+
+        if condominium is not None:
+            condominium_id = getattr(condominium, "pk", condominium)
+        else:
+            condominium_id = getattr(
+                accounts_receivable, "condominium_id", None
+            )
+
+        owner_id = getattr(accounts_receivable, "pk", None)
+        incompatible = []
+        linked_to_other = []
+
+        for collection in collections:
+            if (
+                condominium_id
+                and collection.condominium.condominium_id
+                != condominium_id
+            ):
+                incompatible.append(collection.pk)
+            if (
+                collection.accountsReceivable_id
+                and collection.accountsReceivable_id != owner_id
+            ):
+                linked_to_other.append(collection.pk)
+
+        if incompatible:
+            ids = ", ".join(str(pk) for pk in incompatible)
+            raise AccountsReceivableValidationError(
+                "As cobranças selecionadas devem pertencer ao mesmo "
+                "condomínio da conta a receber. "
+                f"IDs incompatíveis: {ids}."
+            )
+        if linked_to_other:
+            ids = ", ".join(str(pk) for pk in linked_to_other)
+            raise AccountsReceivableTransitionError(
+                "As cobranças selecionadas já estão vinculadas a outra "
+                f"conta a receber. IDs: {ids}."
+            )
+        return collections
+
+    @staticmethod
+    def validate_collection_selection(
+        accounts_receivable, collections, condominium=None
+    ):
+        """Revalida a seleção de cobranças antes da persistência."""
+        AccountsReceivableService._assert_composition_editable(
+            accounts_receivable
+        )
+        return AccountsReceivableService._validate_collection_selection(
+            accounts_receivable,
+            collections,
+            condominium=condominium,
+        )
+
+    @staticmethod
+    @transaction.atomic
+    def sync_collections(
+        accounts_receivable, collection_ids, user=None, is_new=False
+    ):
+        """Sincroniza os vínculos da conta com as cobranças selecionadas.
+
+        Apenas a relação é alterada; cobranças removidas da seleção são
+        desassociadas, nunca excluídas.
+        """
+        ids = []
+        for value in collection_ids or []:
+            value = getattr(value, "pk", value)
+            try:
+                value = int(value)
+            except (TypeError, ValueError):
+                raise AccountsReceivableValidationError(
+                    "Informe cobranças válidas para associação."
+                )
+            if value not in ids:
+                ids.append(value)
+
+        accounts_receivable_id = getattr(
+            accounts_receivable, "pk", accounts_receivable
+        )
+        try:
+            locked = FinancialRepository.get_accounts_receivable_for_update(
+                accounts_receivable_id
+            )
+        except AccountsReceivable.DoesNotExist:
+            raise AccountsReceivableValidationError(
+                "Conta a receber não encontrada."
+            )
+
+        if not is_new and not AccountsReceivableService.can_edit(locked):
+            reason = (
+                "inativa"
+                if not locked.is_active
+                else "bloqueada pelo status "
+                f"'{locked.get_status_display()}'"
+            )
+            raise AccountsReceivableTransitionError(
+                "Somente contas a receber ativas em 'A vencer' podem ter a "
+                f"composição editada. Conta {reason}."
+            )
+
+        collections = {
+            collection.pk: collection
+            for collection in Collection.objects.select_for_update()
+            .select_related("condominium")
+            .filter(pk__in=ids)
+        }
+        missing = [pk for pk in ids if pk not in collections]
+        if missing:
+            ids_text = ", ".join(str(pk) for pk in missing)
+            raise AccountsReceivableValidationError(
+                f"Cobrança(s) não encontrada(s): {ids_text}."
+            )
+
+        selected = [collections[pk] for pk in ids]
+        AccountsReceivableService._validate_collection_selection(
+            locked, selected
+        )
+
+        actor = AccountsReceivableService._user_or_none(user)
+
+        to_unlink = (
+            Collection.objects.select_for_update()
+            .filter(accountsReceivable_id=locked.pk)
+            .exclude(pk__in=ids)
+        )
+        for collection in to_unlink:
+            collection.accountsReceivable = None
+            collection.updated_by = actor
+            collection.save(
+                update_fields=[
+                    "accountsReceivable",
+                    "updated_by",
+                    "updated_at",
+                ]
+            )
+
+        for collection in selected:
+            if collection.accountsReceivable_id == locked.pk:
+                continue
+            collection.accountsReceivable = locked
+            collection.updated_by = actor
+            collection.save(
+                update_fields=[
+                    "accountsReceivable",
+                    "updated_by",
+                    "updated_at",
+                ]
+            )
+
+        logger.info(
+            "accounts_receivable_collections_synced",
+            extra={
+                "accounts_receivable_id": locked.pk,
+                "collection_ids": ids,
+                "user_id": getattr(actor, "pk", None),
+            },
+        )
+        return selected
+
+    @staticmethod
     def _validate_relations(instance):
         if (
             instance.condominium_id
@@ -559,6 +750,11 @@ class AccountsReceivableService:
             raise AccountsReceivableTransitionError(
                 "A conta a receber possui recebimentos registrados e não "
                 "pode ser excluída."
+            )
+        if locked.collections.exists():
+            raise AccountsReceivableTransitionError(
+                "A conta a receber possui cobranças vinculadas e não pode "
+                "ser excluída."
             )
 
     @staticmethod

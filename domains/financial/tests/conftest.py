@@ -471,6 +471,31 @@ def _collection(_unit, _chart_account, _user):
 
 
 @pytest.fixture
+def _collection_two(_unit, _chart_account, _user):
+    return _make_collection(
+        _unit,
+        _user,
+        _chart_account,
+        title="Fundo de reserva",
+        billingDate=date(2026, 3, 5),
+        scope=date(2026, 3, 1),
+        discountDeadline=date(2026, 3, 10),
+        dueDate=date(2099, 3, 10),
+    )
+
+
+@pytest.fixture
+def _collection_other_condo(
+    _unit_other_condo, _chart_account_other, _user
+):
+    return _make_collection(
+        _unit_other_condo,
+        _user,
+        _chart_account_other,
+    )
+
+
+@pytest.fixture
 def _expired_collection(_unit, _chart_account, _user):
     from domains.financial.models import Collection
 

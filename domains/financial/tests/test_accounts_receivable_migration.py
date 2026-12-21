@@ -1,10 +1,16 @@
 import importlib
 
 from django.db import migrations
+from django.db.models.deletion import PROTECT
 
 migration_module = importlib.import_module(
     "domains.financial.migrations."
     "0009_accountsreceivable_accountsreceivableattachment_and_more"
+)
+
+composition_migration_module = importlib.import_module(
+    "domains.financial.migrations."
+    "0017_collection_accountsreceivable"
 )
 
 
@@ -60,3 +66,38 @@ class TestAccountsReceivableMigration:
         for operation in attachments:
             upload_to = dict(operation.fields)["file"].upload_to
             assert upload_to == "financial/accountsReceivable/"
+
+
+class TestAccountsReceivableCompositionMigration:
+
+    def test_depends_on_previous_financial_migration(self):
+        assert (
+            "financial",
+            "0016_alter_collection_cashaccount",
+        ) in composition_migration_module.Migration.dependencies
+
+    def test_adds_nullable_protected_relation_without_data_operations(
+        self,
+    ):
+        operations = composition_migration_module.Migration.operations
+
+        assert len(operations) == 1
+        operation = operations[0]
+        assert isinstance(operation, migrations.AddField)
+        assert operation.model_name == "collection"
+        assert operation.name == "accountsReceivable"
+        field = operation.field
+        assert field.null is True
+        assert field.blank is True
+        assert field.remote_field.on_delete is PROTECT
+        assert field.remote_field.related_name == "collections"
+        assert field.remote_field.model == (
+            "financial.accountsreceivable"
+        )
+        assert not any(
+            isinstance(
+                operation,
+                (migrations.RunPython, migrations.RunSQL),
+            )
+            for operation in operations
+        )

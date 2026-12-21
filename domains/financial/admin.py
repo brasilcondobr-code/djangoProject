@@ -494,6 +494,8 @@ class CollectionAdmin(admin.ModelAdmin):
                 return False
             if obj.new_releases.exists():
                 return False
+            if obj.accountsReceivable_id:
+                return False
         return super().has_delete_permission(request, obj)
 
     def get_actions(self, request):
@@ -522,6 +524,11 @@ class CollectionAdmin(admin.ModelAdmin):
                 raise PermissionDenied(
                     "Não é permitido excluir cobranças com lançamentos "
                     "vinculados."
+                )
+            if obj.accountsReceivable_id:
+                raise PermissionDenied(
+                    "Não é permitido excluir cobranças vinculadas a uma "
+                    "conta a receber."
                 )
         super().delete_queryset(request, queryset)
 
@@ -1550,6 +1557,7 @@ class AccountsReceivableAdmin(admin.ModelAdmin):
         "balance",
         "status_display",
         "errorStatus",
+        "composition_table",
         "created_by",
         "updated_by",
         "created_at",
@@ -1573,9 +1581,10 @@ class AccountsReceivableAdmin(admin.ModelAdmin):
     )
     save_on_top = True
 
-    # Jazzmin: a aba Auditoria deve ser a última, depois do inline Recebimento.
+    # Jazzmin: a aba Composição vem depois de Principal e Auditoria é a última.
     jazzmin_section_order = (
         "Principal",
+        "Composição",
         "Recebimento",
         "Auditoria",
     )
@@ -1607,6 +1616,15 @@ class AccountsReceivableAdmin(admin.ModelAdmin):
                     "file",
                     "chartOfAccounts",
                     "cashAccount",
+                ),
+            },
+        ),
+        (
+            "Composição",
+            {
+                "fields": (
+                    "receivableCollection",
+                    "composition_table",
                 ),
             },
         ),
@@ -1650,6 +1668,28 @@ class AccountsReceivableAdmin(admin.ModelAdmin):
             "updated_by",
         )
 
+    def get_fieldsets(self, request, obj=None):
+        fieldsets = super().get_fieldsets(request, obj)
+        if (
+            obj is not None
+            and not self.has_change_permission(request, obj)
+        ):
+            return tuple(
+                (
+                    name,
+                    {
+                        **options,
+                        "fields": tuple(
+                            field
+                            for field in options.get("fields", ())
+                            if field != "receivableCollection"
+                        ),
+                    },
+                )
+                for name, options in fieldsets
+            )
+        return fieldsets
+
     def has_change_permission(self, request, obj=None):
         if obj is not None and not AccountsReceivableService.can_edit(obj):
             return False
@@ -1661,6 +1701,8 @@ class AccountsReceivableAdmin(admin.ModelAdmin):
                 return False
             if obj.receipts.exists():
                 return False
+            if obj.collections.exists():
+                return False
         return super().has_delete_permission(request, obj)
 
     def get_actions(self, request):
@@ -1671,6 +1713,12 @@ class AccountsReceivableAdmin(admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         AccountsReceivableService.save_instance(
             obj,
+            user=request.user,
+            is_new=not change,
+        )
+        AccountsReceivableService.sync_collections(
+            obj,
+            form.cleaned_data.get("receivableCollection") or [],
             user=request.user,
             is_new=not change,
         )
@@ -1690,6 +1738,11 @@ class AccountsReceivableAdmin(admin.ModelAdmin):
                 raise PermissionDenied(
                     "Não é permitido excluir contas a receber com "
                     "recebimentos vinculados."
+                )
+            if obj.collections.exists():
+                raise PermissionDenied(
+                    "Não é permitido excluir contas a receber com "
+                    "cobranças vinculadas."
                 )
         super().delete_queryset(request, queryset)
 
@@ -1862,3 +1915,75 @@ class AccountsReceivableAdmin(admin.ModelAdmin):
     def file(self, obj):
         """Exibe os anexos da conta a receber no modo somente leitura."""
         return _attachments_links(obj.attachments.all())
+
+    @admin.display(description="Cobranças vinculadas")
+    def composition_table(self, obj=None):
+        if obj is None or not obj.pk:
+            return "-"
+
+        collections = FinancialRepository.get_accounts_receivable_collections(
+            obj.pk
+        )
+        if not collections:
+            return format_html(
+                '<p class="text-muted mb-0">{}</p>',
+                "Nenhuma cobrança vinculada.",
+            )
+
+        body = format_html_join(
+            "",
+            (
+                "<tr><td>{}</td>"
+                '<td><span class="text-truncate d-inline-block" '
+                'style="max-width: 220px" title="{}" aria-label="{}">'
+                "{}</span></td>"
+                "<td>{}</td><td>{}</td>"
+                '<td><span class="text-truncate d-inline-block" '
+                'style="max-width: 220px" title="{}" aria-label="{}">'
+                "{}</span></td>"
+                "<td>{}</td></tr>"
+            ),
+            (
+                (
+                    collection.pk,
+                    collection.condominium,
+                    collection.condominium,
+                    collection.condominium,
+                    (
+                        date_format(collection.billingDate, "d/m/Y")
+                        if collection.billingDate
+                        else "-"
+                    ),
+                    (
+                        date_format(collection.scope, "F/Y").capitalize()
+                        if collection.scope
+                        else "-"
+                    ),
+                    collection.title,
+                    collection.title,
+                    collection.title,
+                    (
+                        number_format(
+                            collection.totalAmount,
+                            2,
+                            force_grouping=True,
+                        )
+                        if collection.totalAmount is not None
+                        else "-"
+                    ),
+                )
+                for collection in collections
+            ),
+        )
+
+        return format_html(
+            '<div class="table-responsive"><table class="table table-sm '
+            'table-striped align-middle mb-0" id="receivableCollection">'
+            '<caption class="visually-hidden">Composição de cobranças da '
+            "conta a receber</caption><thead><tr>"
+            "<th>ID</th><th>Condomínio/Unidade</th>"
+            "<th>Data da cobrança</th><th>Competência</th><th>Título</th>"
+            "<th>Valor</th>"
+            "</tr></thead><tbody>{}</tbody></table></div>",
+            body,
+        )

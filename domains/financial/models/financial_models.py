@@ -180,6 +180,15 @@ class Collection(models.Model):
         verbose_name="Condomínio/Unidade",
         help_text="Unidade condominial à qual a cobrança pertence.",
     )
+    accountsReceivable = models.ForeignKey(
+        "financial.AccountsReceivable",
+        on_delete=models.PROTECT,
+        related_name="collections",
+        null=True,
+        blank=True,
+        verbose_name="Conta a receber",
+        help_text="Conta a receber à qual a cobrança está vinculada (opcional).",
+    )
     billingDate = models.DateField(
         verbose_name="Data da cobrança",
         help_text="Preenchida automaticamente com a data atual na inclusão.",

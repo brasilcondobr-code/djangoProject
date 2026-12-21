@@ -71,6 +71,15 @@ class FinancialRepository:
         ).order_by("launchDate", "id")
 
     @staticmethod
+    def get_accounts_receivable_collections(accounts_receivable_id):
+        return Collection.objects.filter(
+            accountsReceivable_id=accounts_receivable_id
+        ).select_related(
+            "condominium",
+            "condominium__condominium",
+        ).order_by("-billingDate", "-id")
+
+    @staticmethod
     def set_collection_error_status(collection_id, message):
         """Grava o erro fora do savepoint que falhou."""
         return Collection.objects.filter(pk=collection_id).update(

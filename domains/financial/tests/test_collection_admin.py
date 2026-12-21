@@ -230,6 +230,17 @@ class TestCollectionAdminPermissions:
             request, _collection
         ) is False
 
+    def test_collection_linked_to_receivable_cannot_be_deleted(
+        self, _user, _collection, _accounts_receivable
+    ):
+        _collection.accountsReceivable = _accounts_receivable
+        _collection.save(update_fields=["accountsReceivable"])
+        request = self._request(_user)
+
+        assert self.model_admin.has_delete_permission(
+            request, _collection
+        ) is False
+
 
 @pytest.mark.django_db
 class TestCollectionAdminIntegration:

@@ -420,6 +420,154 @@ class TestAccountsReceivableDeletion:
         storage = attachment.file.storage
         assert not storage.exists(file_name)
 
+    def test_delete_blocked_by_linked_collection(
+        self, _accounts_receivable, _collection, _user
+    ):
+        _collection.accountsReceivable = _accounts_receivable
+        _collection.save(update_fields=["accountsReceivable"])
+
+        with pytest.raises(AccountsReceivableTransitionError):
+            AccountsReceivableService.delete_instance(
+                _accounts_receivable, user=_user
+            )
+
+    def test_delete_many_reports_collection_link(
+        self, _accounts_receivable, _collection, _user
+    ):
+        _collection.accountsReceivable = _accounts_receivable
+        _collection.save(update_fields=["accountsReceivable"])
+
+        results = AccountsReceivableService.delete_many(
+            [_accounts_receivable.pk], user=_user
+        )
+
+        assert results[0]["success"] is False
+        assert "cobranças vinculadas" in results[0]["reason"]
+        assert AccountsReceivable.objects.filter(
+            pk=_accounts_receivable.pk
+        ).exists()
+
+
+@pytest.mark.django_db
+class TestAccountsReceivableComposition:
+
+    def test_sync_collections_links_compatible_collection(
+        self, _accounts_receivable, _collection, _user
+    ):
+        selected = AccountsReceivableService.sync_collections(
+            _accounts_receivable,
+            [_collection.pk, _collection.pk],
+            user=_user,
+        )
+
+        assert [collection.pk for collection in selected] == [
+            _collection.pk
+        ]
+        _collection.refresh_from_db()
+        assert _collection.accountsReceivable_id == (
+            _accounts_receivable.pk
+        )
+        assert _collection.updated_by == _user
+
+    def test_sync_collections_unlinks_without_deleting(
+        self, _accounts_receivable, _collection, _collection_two, _user
+    ):
+        AccountsReceivableService.sync_collections(
+            _accounts_receivable,
+            [_collection.pk, _collection_two.pk],
+            user=_user,
+        )
+
+        AccountsReceivableService.sync_collections(
+            _accounts_receivable,
+            [_collection_two.pk],
+            user=_user,
+        )
+
+        _collection.refresh_from_db()
+        _collection_two.refresh_from_db()
+        assert _collection.accountsReceivable_id is None
+        assert _collection_two.accountsReceivable_id == (
+            _accounts_receivable.pk
+        )
+
+    def test_sync_collections_rejects_other_condominium(
+        self, _accounts_receivable, _collection_other_condo, _user
+    ):
+        with pytest.raises(AccountsReceivableValidationError):
+            AccountsReceivableService.sync_collections(
+                _accounts_receivable,
+                [_collection_other_condo.pk],
+                user=_user,
+            )
+
+        _collection_other_condo.refresh_from_db()
+        assert _collection_other_condo.accountsReceivable_id is None
+
+    def test_sync_collections_rejects_collection_linked_to_other(
+        self,
+        _accounts_receivable,
+        _partial_accounts_receivable,
+        _collection,
+        _user,
+    ):
+        _collection.accountsReceivable = _partial_accounts_receivable
+        _collection.save(update_fields=["accountsReceivable"])
+
+        with pytest.raises(AccountsReceivableTransitionError):
+            AccountsReceivableService.sync_collections(
+                _accounts_receivable,
+                [_collection.pk],
+                user=_user,
+            )
+
+        _collection.refresh_from_db()
+        assert _collection.accountsReceivable_id == (
+            _partial_accounts_receivable.pk
+        )
+
+    @pytest.mark.parametrize("invalid_ids", [[999999], ["abc"]])
+    def test_sync_collections_rejects_invalid_ids(
+        self, _accounts_receivable, _user, invalid_ids
+    ):
+        with pytest.raises(AccountsReceivableValidationError):
+            AccountsReceivableService.sync_collections(
+                _accounts_receivable,
+                invalid_ids,
+                user=_user,
+            )
+
+    def test_sync_collections_rejects_non_editable_receivable(
+        self,
+        _expired_accounts_receivable,
+        _collection,
+        _user,
+    ):
+        with pytest.raises(AccountsReceivableTransitionError):
+            AccountsReceivableService.sync_collections(
+                _expired_accounts_receivable,
+                [_collection.pk],
+                user=_user,
+            )
+
+        _collection.refresh_from_db()
+        assert _collection.accountsReceivable_id is None
+
+    def test_sync_collections_allows_new_receivable(
+        self,
+        _accounts_receivable,
+        _collection,
+        _user,
+    ):
+        selected = AccountsReceivableService.sync_collections(
+            _accounts_receivable,
+            [_collection.pk],
+            user=_user,
+            is_new=True,
+        )
+
+        assert len(selected) == 1
+
 
 @pytest.mark.django_db
 class TestAccountsReceivableUpdateAction:
