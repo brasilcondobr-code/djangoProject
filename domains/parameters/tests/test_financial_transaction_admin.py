@@ -42,7 +42,9 @@ class TestFinancialTransactionAdmin:
         assert self.admin.ordering == ('description',)
 
     def test_admin_readonly_fields(self):
-        assert self.admin.readonly_fields == ('created_at', 'updated_at')
+        assert self.admin.readonly_fields == (
+            'created_by', 'updated_by', 'created_at', 'updated_at',
+        )
 
     def test_admin_list_per_page(self):
         assert self.admin.list_per_page == 25
@@ -53,7 +55,9 @@ class TestFinancialTransactionAdmin:
         assert fieldsets['Dados principais']['fields'] == (
             'description', 'is_active',
         )
-        assert fieldsets['Auditoria']['fields'] == ('created_at', 'updated_at')
+        assert fieldsets['Auditoria']['fields'] == (
+            'created_by', 'updated_by', 'created_at', 'updated_at',
+        )
 
     def test_admin_search_returns_matching(self):
         transaction = FinancialTransaction.objects.create(description='Água')

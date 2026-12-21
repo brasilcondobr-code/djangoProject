@@ -38,7 +38,9 @@ class TestTopicOptionAdmin:
         assert self.admin.ordering == ('description',)
 
     def test_admin_readonly_fields(self):
-        assert self.admin.readonly_fields == ('created_at', 'updated_at')
+        assert self.admin.readonly_fields == (
+            'created_by', 'updated_by', 'created_at', 'updated_at',
+        )
 
     def test_admin_list_per_page(self):
         assert self.admin.list_per_page == 25

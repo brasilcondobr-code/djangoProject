@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 class TypesVisitorRestrictions(models.Model):
@@ -13,6 +14,24 @@ class TypesVisitorRestrictions(models.Model):
     is_active = models.BooleanField(default=True, verbose_name="Ativo")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Data de Criação")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Data de Atualização")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_parameters_typesvisitorrestrictions',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário que criou o registro',
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_parameters_typesvisitorrestrictions',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário de atualização',
+    )
     
     def __str__(self):
         return self.description

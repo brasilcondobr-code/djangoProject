@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -30,6 +31,24 @@ class ConciergeServiceCategory(models.Model):
     updated_at = models.DateTimeField(
         verbose_name='Atualizado em',
         auto_now=True,
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_parameters_conciergeservicecategory',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário que criou o registro',
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_parameters_conciergeservicecategory',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário de atualização',
     )
 
     def __str__(self):

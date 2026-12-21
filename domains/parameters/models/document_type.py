@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
@@ -12,6 +13,32 @@ class DocumentType(models.Model):
     is_active = models.BooleanField(
         verbose_name=_('Ativo'),
         default=True
+    )
+    created_at = models.DateTimeField(
+        verbose_name=_('Criado em'),
+        auto_now_add=True,
+    )
+    updated_at = models.DateTimeField(
+        verbose_name=_('Atualizado em'),
+        auto_now=True,
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_parameters_documenttype',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name=_('Usuário que criou o registro'),
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_parameters_documenttype',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name=_('Usuário de atualização'),
     )
 
     class Meta:

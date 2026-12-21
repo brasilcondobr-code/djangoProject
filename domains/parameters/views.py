@@ -4,19 +4,28 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from .models import DocumentType, InfractionsType
 from .forms import DocumentTypeForm, InfractionsTypeForm
 
+
+class ParameterAuditViewMixin:
+    def form_valid(self, form):
+        if form.instance.pk is None:
+            form.instance.created_by = self.request.user
+        form.instance.updated_by = self.request.user
+        return super().form_valid(form)
+
+
 class DocumentTypeListView(LoginRequiredMixin, ListView):
     model = DocumentType
     template_name = 'parameters/document_type/list.html'
     context_object_name = 'document_types'
     paginate_by = 20
 
-class DocumentTypeCreateView(LoginRequiredMixin, CreateView):
+class DocumentTypeCreateView(ParameterAuditViewMixin, LoginRequiredMixin, CreateView):
     model = DocumentType
     form_class = DocumentTypeForm
     template_name = 'parameters/document_type/form.html'
     success_url = reverse_lazy('document-type-list')
 
-class DocumentTypeUpdateView(LoginRequiredMixin, UpdateView):
+class DocumentTypeUpdateView(ParameterAuditViewMixin, LoginRequiredMixin, UpdateView):
     model = DocumentType
     form_class = DocumentTypeForm
     template_name = 'parameters/document_type/form.html'
@@ -38,13 +47,13 @@ class InfractionsTypeListView(LoginRequiredMixin, ListView):
     context_object_name = 'infractions_types'
     paginate_by = 20
 
-class InfractionsTypeCreateView(LoginRequiredMixin, CreateView):
+class InfractionsTypeCreateView(ParameterAuditViewMixin, LoginRequiredMixin, CreateView):
     model = InfractionsType
     form_class = InfractionsTypeForm
     template_name = 'parameters/infractions_type/form.html'
     success_url = reverse_lazy('infractions-type-list')
 
-class InfractionsTypeUpdateView(LoginRequiredMixin, UpdateView):
+class InfractionsTypeUpdateView(ParameterAuditViewMixin, LoginRequiredMixin, UpdateView):
     model = InfractionsType
     form_class = InfractionsTypeForm
     template_name = 'parameters/infractions_type/form.html'

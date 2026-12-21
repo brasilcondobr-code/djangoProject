@@ -41,7 +41,9 @@ class TestConciergeServiceCategoryAdmin:
         assert self.admin.ordering == ('description',)
 
     def test_admin_readonly_fields(self):
-        assert self.admin.readonly_fields == ('created_at', 'updated_at')
+        assert self.admin.readonly_fields == (
+            'created_by', 'updated_by', 'created_at', 'updated_at',
+        )
 
     def test_admin_list_per_page(self):
         assert self.admin.list_per_page == 25
@@ -54,14 +56,21 @@ class TestConciergeServiceCategoryAdmin:
         assert self.admin.fieldsets[0][1]['fields'] == ('description', 'is_active')
         assert self.admin.fieldsets[1][0] == 'Auditoria'
         assert self.admin.fieldsets[1][1]['classes'] == ('collapse',)
-        assert self.admin.fieldsets[1][1]['fields'] == ('created_at', 'updated_at')
+        assert self.admin.fieldsets[1][1]['fields'] == (
+            'created_by', 'updated_by', 'created_at', 'updated_at',
+        )
 
-    def test_admin_save_new_sets_audit_fields(self):
+    def test_admin_save_new_sets_audit_fields(self, django_user_model):
+        user = django_user_model.objects.create_user(username='audit_csc')
+        request = self.factory.post('/admin/')
+        request.user = user
         category = ConciergeServiceCategory(description='Faxineira')
-        self.admin.save_model(None, category, form=None, change=False)
+        self.admin.save_model(request, category, form=None, change=False)
         assert category.pk is not None
         assert category.created_at is not None
         assert category.updated_at is not None
+        assert category.created_by == user
+        assert category.updated_by == user
 
 
 @pytest.mark.django_db

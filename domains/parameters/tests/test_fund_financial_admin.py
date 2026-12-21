@@ -55,7 +55,9 @@ class TestFundFinancialAdmin:
         assert self.admin.ordering == ('description',)
 
     def test_admin_readonly_fields(self):
-        assert self.admin.readonly_fields == ('created_at', 'updated_at')
+        assert self.admin.readonly_fields == (
+            'created_by', 'updated_by', 'created_at', 'updated_at',
+        )
 
     def test_admin_autocomplete_fields(self):
         assert self.admin.autocomplete_fields == ('condominium',)
@@ -82,6 +84,8 @@ class TestFundFinancialAdmin:
         assert self.admin.fieldsets[1][0] == 'Auditoria'
         assert self.admin.fieldsets[1][1]['classes'] == ('collapse',)
         assert self.admin.fieldsets[1][1]['fields'] == (
+            'created_by',
+            'updated_by',
             'created_at',
             'updated_at',
         )

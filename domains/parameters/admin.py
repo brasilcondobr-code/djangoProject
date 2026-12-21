@@ -1,5 +1,4 @@
 from django.contrib import admin
-from django.db import IntegrityError, transaction
 
 from .models import (
     Addresses, States, TypesCondominium, StructionCondominium,
@@ -16,15 +15,34 @@ from .models import (
 )
 from .forms import AddressesForm, StatesForm, TypesVisitorRestrictionsForm, ResidentTypeForm, DocumentTypeForm, InfractionsTypeForm, VotingTypeForm, AssemblyStatusForm, TopicOptionForm, ConciergeServiceCategoryForm, CategoryPhoneForm, TypesOfRentalForm, TypesOfMaintenanceReservationsForm, FundFinancialForm, FinancialTransactionForm
 
+AUDIT_FIELDS = ('created_by', 'updated_by', 'created_at', 'updated_at')
+
+
+class ParameterAuditAdminMixin:
+    readonly_fields = AUDIT_FIELDS
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.created_by = request.user
+        obj.updated_by = request.user
+        super().save_model(request, obj, form, change)
+
 
 @admin.register(TypesCondominium)
-class TypesCondominiumAdmin(admin.ModelAdmin):
+class TypesCondominiumAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     list_display = ('name', 'is_active')
     search_fields = ('name',)
     list_filter = ('is_active',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
-    
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('name', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
+
     class Meta:
         verbose_name = "1. Tipo de Condomínio"
         verbose_name_plural = "1. Tipos de Condomínios"
@@ -34,13 +52,20 @@ class TypesCondominiumAdmin(admin.ModelAdmin):
 
 
 @admin.register(StructionCondominium)
-class StructionCondominiumAdmin(admin.ModelAdmin):
+class StructionCondominiumAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     list_display = ('name', 'is_active')
     search_fields = ('name',)
     list_filter = ('is_active',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
-    
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('name', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
+
     class Meta:
         verbose_name = "2. Estrutura do Condomínio"
         verbose_name_plural = "2. Estruturas dos Condomínios"
@@ -50,21 +75,28 @@ class StructionCondominiumAdmin(admin.ModelAdmin):
 
 
 @admin.register(States)
-class StatesAdmin(admin.ModelAdmin):
+class StatesAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     form = StatesForm
     list_display = ('name', 'abbreviation', 'capital', 'region')
     search_fields = ('name', 'abbreviation', 'capital', 'region')
     list_filter = ('name', 'abbreviation')
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
-    
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('name', 'abbreviation', 'capital', 'region'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
+
     class Meta:
         verbose_name = "3. Estado"
         verbose_name_plural = "3. Estados"
         ordering = ["abbreviation", "name", "region"]
         unique_together = ['name', 'abbreviation']
         db_table = 'condominium_states'
-        
+
     class Media:
         js = (
             'js/custom-parameters-states.js',
@@ -72,20 +104,37 @@ class StatesAdmin(admin.ModelAdmin):
 
 
 @admin.register(Addresses)
-class AddressesAdmin(admin.ModelAdmin):
+class AddressesAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     form = AddressesForm
     list_display = ('street', 'number', 'neighborhood', 'city', 'state', 'is_active')
     search_fields = ('street', 'city', 'state')
     list_filter = ('state', 'city', 'is_active')
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
-    
+    fieldsets = (
+        ('Dados principais', {
+            'fields': (
+                'zip_code',
+                'street',
+                'number',
+                'complement',
+                'neighborhood',
+                'city',
+                'state',
+                'country',
+                'is_active',
+            ),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
+
     class Meta:
         verbose_name = "4. Endereço"
         verbose_name_plural = "4. Endereços"
         ordering = ["street", "number", "city", "state", "is_active", "created_at"]
         unique_together = ['street', 'number', 'neighborhood', 'city', 'state', 'zip_code']
-        
+
     class Media:
         js = (
             'js/custom-parameters-address.js',
@@ -93,7 +142,7 @@ class AddressesAdmin(admin.ModelAdmin):
 
 
 @admin.register(TypesVisitorRestrictions)
-class TypesVisitorRestrictionsAdmin(admin.ModelAdmin):
+class TypesVisitorRestrictionsAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     form = TypesVisitorRestrictionsForm
     list_display = ('description', 'is_active')
     search_fields = ('description',)
@@ -101,19 +150,21 @@ class TypesVisitorRestrictionsAdmin(admin.ModelAdmin):
     ordering = ('description',)
     list_per_page = 25
     fieldsets = (
-        (None, {
-            'fields': ('description', 'is_active')
+        ('Dados principais', {
+            'fields': ('description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
         }),
     )
-    readonly_fields = ('created_at', 'updated_at')
-    
+
     class Meta:
         verbose_name = "5. Tipo de Restrição para Visitante"
         verbose_name_plural = "5. Tipos de Restrição para Visitantes"
         ordering = ["description"]
         unique_together = ['description']
         db_table = 'personalities_typesvisitorrestrictions'
-        
+
     class Media:
         js = (
             'js/custom-parameters-types-visitor-restrictions.js',
@@ -121,177 +172,291 @@ class TypesVisitorRestrictionsAdmin(admin.ModelAdmin):
 
 
 @admin.register(ResidentType)
-class ResidentTypeAdmin(admin.ModelAdmin):
+class ResidentTypeAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     form = ResidentTypeForm
     list_display = ('description', 'is_active')
     search_fields = ('description',)
     list_filter = ('is_active',)
     ordering = ('description',)
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(DocumentType)
-class DocumentTypeAdmin(admin.ModelAdmin):
+class DocumentTypeAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     form = DocumentTypeForm
     list_display = ('description', 'is_active')
     search_fields = ('description',)
     list_filter = ('is_active',)
     ordering = ('description',)
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(InfractionsType)
-class InfractionsTypeAdmin(admin.ModelAdmin):
+class InfractionsTypeAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     form = InfractionsTypeForm
     list_display = ('description', 'infraction_type', 'is_active')
     search_fields = ('description',)
     list_filter = ('infraction_type', 'is_active',)
     ordering = ('description',)
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('description', 'infraction_type', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(MeterType)
-class MeterTypeAdmin(admin.ModelAdmin):
+class MeterTypeAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     list_display = ('description', 'is_active')
     search_fields = ('description',)
     list_filter = ('is_active',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(AssetType)
-class AssetTypeAdmin(admin.ModelAdmin):
+class AssetTypeAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     list_display = ('description', 'is_active')
     search_fields = ('description',)
     list_filter = ('is_active',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(AssetCategory)
-class AssetCategoryAdmin(admin.ModelAdmin):
+class AssetCategoryAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     list_display = ('description', 'is_active')
     search_fields = ('description',)
     list_filter = ('is_active',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(AssetStatus)
-class AssetStatusAdmin(admin.ModelAdmin):
+class AssetStatusAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     list_display = ('description', 'is_active')
     search_fields = ('description',)
     list_filter = ('is_active',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(AssetStateCondition)
-class AssetStateConditionAdmin(admin.ModelAdmin):
+class AssetStateConditionAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     list_display = ('description', 'is_active')
     search_fields = ('description',)
     list_filter = ('is_active',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(AssetBrand)
-class AssetBrandAdmin(admin.ModelAdmin):
+class AssetBrandAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     list_display = ('description', 'is_active')
     search_fields = ('description',)
     list_filter = ('is_active',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(AssetMaintenanceFrequency)
-class AssetMaintenanceFrequencyAdmin(admin.ModelAdmin):
+class AssetMaintenanceFrequencyAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     list_display = ('description', 'is_active')
     search_fields = ('description',)
     list_filter = ('is_active',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(BankAccountType)
-class BankAccountTypeAdmin(admin.ModelAdmin):
+class BankAccountTypeAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     list_display = ('description', 'is_active')
     search_fields = ('description',)
     list_filter = ('is_active',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(Chartofaccountstype)
-class ChartofaccountstypeAdmin(admin.ModelAdmin):
+class ChartofaccountstypeAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     list_display = ('code', 'description', 'nature', 'is_active')
     search_fields = ('code', 'description')
     list_filter = ('nature', 'is_active')
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('code', 'description', 'nature', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(Accountingclasstypes)
-class AccountingclasstypesAdmin(admin.ModelAdmin):
+class AccountingclasstypesAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     list_display = ('code', 'description', 'account_type', 'is_active')
     search_fields = ('code', 'description', 'account_type__description')
     list_filter = ('account_type', 'is_active')
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('code', 'description', 'account_type', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(ChartofaccountsMaingroup)
-class ChartofaccountsMaingroupAdmin(admin.ModelAdmin):
+class ChartofaccountsMaingroupAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     list_display = ('code', 'description', 'account_class', 'is_active')
     search_fields = ('code', 'description', 'account_class__description')
     list_filter = ('account_class', 'is_active')
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('code', 'account_class', 'description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(ChartofaccountsSubgroup)
-class ChartofaccountsSubgroupAdmin(admin.ModelAdmin):
+class ChartofaccountsSubgroupAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     list_display = ('code', 'description', 'main_group', 'is_active')
     search_fields = ('code', 'description', 'main_group__description')
     list_filter = ('main_group', 'is_active')
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('code', 'main_group', 'description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(ChartofaccountsStatus)
-class ChartofaccountsStatusAdmin(admin.ModelAdmin):
+class ChartofaccountsStatusAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     list_display = ('description', 'is_active')
     search_fields = ('description',)
     list_filter = ('is_active',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(VotingType)
-class VotingTypeAdmin(admin.ModelAdmin):
+class VotingTypeAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     form = VotingTypeForm
     list_display = ('description', 'is_active', 'created_at', 'updated_at')
     list_display_links = ('description',)
     search_fields = ('description',)
     list_filter = ('is_active',)
     ordering = ('description',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
     empty_value_display = '-'
-    
+
     fieldsets = (
         ('Dados principais', {
             'fields': ('description', 'is_active'),
         }),
         ('Auditoria', {
             'classes': ('collapse',),
-            'fields': ('created_at', 'updated_at'),
+            'fields': AUDIT_FIELDS,
         }),
     )
 
 
 @admin.register(AssemblyStatus)
-class AssemblyStatusAdmin(admin.ModelAdmin):
+class AssemblyStatusAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     form = AssemblyStatusForm
     list_display = (
         'description', 'is_pending', 'is_running', 'is_complete',
@@ -301,32 +466,52 @@ class AssemblyStatusAdmin(admin.ModelAdmin):
     search_fields = ('description',)
     list_filter = ('is_pending', 'is_running', 'is_complete', 'is_active')
     ordering = ('description',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
     empty_value_display = '-'
+    fieldsets = (
+        ('Dados principais', {
+            'fields': (
+                'description',
+                'is_pending',
+                'is_running',
+                'is_complete',
+                'is_active',
+            ),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(TopicOption)
-class TopicOptionAdmin(admin.ModelAdmin):
+class TopicOptionAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     form = TopicOptionForm
     list_display = ('description', 'is_active', 'created_at', 'updated_at')
     list_display_links = ('description',)
     search_fields = ('description',)
     list_filter = ('is_active',)
     ordering = ('description',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
     empty_value_display = '-'
+    fieldsets = (
+        ('Dados principais', {
+            'fields': ('description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
+
 
 @admin.register(ConciergeServiceCategory)
-class ConciergeServiceCategoryAdmin(admin.ModelAdmin):
+class ConciergeServiceCategoryAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     form = ConciergeServiceCategoryForm
     list_display = ('description', 'is_active', 'created_at', 'updated_at')
     list_display_links = ('description',)
     search_fields = ('description',)
     list_filter = ('is_active',)
     ordering = ('description',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
     empty_value_display = '-'
 
@@ -336,13 +521,13 @@ class ConciergeServiceCategoryAdmin(admin.ModelAdmin):
         }),
         ('Auditoria', {
             'classes': ('collapse',),
-            'fields': ('created_at', 'updated_at'),
+            'fields': AUDIT_FIELDS,
         }),
     )
 
 
 @admin.register(CategoryPhone)
-class CategoryPhoneAdmin(admin.ModelAdmin):
+class CategoryPhoneAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     form = CategoryPhoneForm
     list_display = ('name', 'is_active')
     list_display_links = ('name',)
@@ -356,18 +541,20 @@ class CategoryPhoneAdmin(admin.ModelAdmin):
         ('Dados principais', {
             'fields': ('name', 'is_active'),
         }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
     )
 
 
 @admin.register(TypesOfRental)
-class TypesOfRentalAdmin(admin.ModelAdmin):
+class TypesOfRentalAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     form = TypesOfRentalForm
     list_display = ('description', 'is_active', 'created_at', 'updated_at')
     list_display_links = ('description',)
     search_fields = ('description',)
     list_filter = ('is_active',)
     ordering = ('description',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
     empty_value_display = '-'
 
@@ -380,20 +567,19 @@ class TypesOfRentalAdmin(admin.ModelAdmin):
         }),
         ('Auditoria', {
             'classes': ('collapse',),
-            'fields': ('created_at', 'updated_at'),
+            'fields': AUDIT_FIELDS,
         }),
     )
 
 
 @admin.register(TypesOfMaintenanceReservations)
-class TypesOfMaintenanceReservationsAdmin(admin.ModelAdmin):
+class TypesOfMaintenanceReservationsAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     form = TypesOfMaintenanceReservationsForm
     list_display = ('description', 'is_active', 'created_at', 'updated_at')
     list_display_links = ('description',)
     search_fields = ('description',)
     list_filter = ('is_active',)
     ordering = ('description',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
     empty_value_display = '-'
 
@@ -403,13 +589,13 @@ class TypesOfMaintenanceReservationsAdmin(admin.ModelAdmin):
         }),
         ('Auditoria', {
             'classes': ('collapse',),
-            'fields': ('created_at', 'updated_at'),
+            'fields': AUDIT_FIELDS,
         }),
     )
 
 
 @admin.register(FundFinancial)
-class FundFinancialAdmin(admin.ModelAdmin):
+class FundFinancialAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     form = FundFinancialForm
     list_display = (
         'description', 'condominium', 'is_active', 'created_at', 'updated_at',
@@ -423,7 +609,6 @@ class FundFinancialAdmin(admin.ModelAdmin):
     )
     list_filter = ('condominium', 'is_active')
     ordering = ('description',)
-    readonly_fields = ('created_at', 'updated_at')
     autocomplete_fields = ('condominium',)
     list_select_related = ('condominium',)
     list_per_page = 25
@@ -435,7 +620,7 @@ class FundFinancialAdmin(admin.ModelAdmin):
         }),
         ('Auditoria', {
             'classes': ('collapse',),
-            'fields': ('created_at', 'updated_at'),
+            'fields': AUDIT_FIELDS,
         }),
     )
 
@@ -446,14 +631,13 @@ class FundFinancialAdmin(admin.ModelAdmin):
 
 
 @admin.register(FinancialTransaction)
-class FinancialTransactionAdmin(admin.ModelAdmin):
+class FinancialTransactionAdmin(ParameterAuditAdminMixin, admin.ModelAdmin):
     form = FinancialTransactionForm
     list_display = ('description', 'is_active', 'created_at', 'updated_at')
     list_display_links = ('description',)
     search_fields = ('description',)
     list_filter = ('is_active',)
     ordering = ('description',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
     empty_value_display = '-'
 
@@ -463,6 +647,6 @@ class FinancialTransactionAdmin(admin.ModelAdmin):
         }),
         ('Auditoria', {
             'classes': ('collapse',),
-            'fields': ('created_at', 'updated_at'),
+            'fields': AUDIT_FIELDS,
         }),
     )
