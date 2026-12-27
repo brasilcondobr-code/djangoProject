@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
@@ -68,6 +69,26 @@ class Documents(models.Model):
         verbose_name=_("Atualizado em"),
         null=True,
         blank=True,
+    )
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="created_administrative_documents",
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name=_("Usuário que criou o registro"),
+    )
+
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="updated_administrative_documents",
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name=_("Usuário de atualização"),
     )
 
     class Meta:

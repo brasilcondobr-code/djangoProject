@@ -3,15 +3,18 @@
 
     function initVirtualMeetingParticipants() {
         var $groups = $('#id_participating_groups');
-        var $residents = $('#id_participating_resident');
         var $condominium = $('#id_condominium');
 
-        if (!$groups.length || !$residents.length) {
+        if (!$groups.length) {
             return;
         }
 
-        var url = $groups.attr('data-participants-url') ||
+        var baseFieldId = 'id_participating_resident';
+        var fromId = baseFieldId + '_from';
+        var toId = baseFieldId + '_to';
+        var url = ($groups.attr('data-participants-url') || '').trim() ||
             '/administrative/ajax/participants-by-group/';
+
         var controller = null;
 
         function currentGroupId() {
@@ -24,19 +27,77 @@
         }
 
         function selectedResidentIds() {
-            var value = $residents.val();
-            if (Array.isArray(value)) {
-                return value;
+            var toBox = document.getElementById(toId);
+            if (!toBox) {
+                return [];
             }
-            return value ? [value] : [];
+            return Array.prototype.map.call(toBox.options, function(option) {
+                return String(option.value);
+            });
         }
 
-        function notifyChange($field) {
-            var element = $field[0];
-            if (element) {
-                element.dispatchEvent(new Event('change', { bubbles: true }));
+        function clearFilterInputs() {
+            var suffixes = ['_input', '_selected_input'];
+            suffixes.forEach(function(suffix) {
+                var input = document.getElementById(baseFieldId + suffix);
+                if (input) {
+                    input.value = '';
+                }
+            });
+        }
+
+        function refreshFilteredMultipleWidget() {
+            if (!window.SelectFilter) {
+                return;
             }
-            $field.trigger('change');
+            if (typeof window.SelectFilter.refresh_filtered_selects === 'function') {
+                window.SelectFilter.refresh_filtered_selects(baseFieldId);
+            }
+            if (typeof window.SelectFilter.refresh_icons === 'function') {
+                window.SelectFilter.refresh_icons(baseFieldId);
+            }
+        }
+
+        function setParticipants(results) {
+            var fromBox = document.getElementById(fromId);
+            var toBox = document.getElementById(toId);
+
+            if (!fromBox || !toBox || !window.SelectBox) {
+                return;
+            }
+
+            results = results || [];
+
+            var resultsById = {};
+            results.forEach(function(item) {
+                resultsById[String(item.id)] = item;
+            });
+
+            var chosen = {};
+            selectedResidentIds().forEach(function(id) {
+                if (Object.prototype.hasOwnProperty.call(resultsById, id)) {
+                    chosen[id] = true;
+                }
+            });
+
+            fromBox.innerHTML = '';
+            toBox.innerHTML = '';
+
+            results.forEach(function(item) {
+                var id = String(item.id);
+                var option = new Option(item.text, id, false, false);
+                option.title = item.text;
+                if (chosen[id]) {
+                    toBox.appendChild(option);
+                } else {
+                    fromBox.appendChild(option);
+                }
+            });
+
+            window.SelectBox.init(fromId);
+            window.SelectBox.init(toId);
+            clearFilterInputs();
+            refreshFilteredMultipleWidget();
         }
 
         function loadParticipants() {
@@ -48,19 +109,9 @@
             controller = new AbortController();
 
             if (!groupId) {
-                $residents.empty();
-                $residents.prop('disabled', false);
-                notifyChange($residents);
+                setParticipants([]);
                 return;
             }
-
-            var previouslySelected = selectedResidentIds();
-            var selected = {};
-            previouslySelected.forEach(function(id) {
-                selected[String(id)] = true;
-            });
-
-            $residents.prop('disabled', true);
 
             var params = new URLSearchParams();
             params.append('group_ids', groupId);
@@ -84,41 +135,13 @@
                     return response.json();
                 })
                 .then(function(data) {
-                    var results = data.results || [];
-                    var resultIds = {};
-                    results.forEach(function(item) {
-                        resultIds[String(item.id)] = true;
-                    });
-
-                    $residents.find('option').each(function() {
-                        if (!resultIds[String(this.value)]) {
-                            $(this).remove();
-                        }
-                    });
-
-                    results.forEach(function(item) {
-                        var id = String(item.id);
-                        if (!$residents.find('option[value="' + id + '"]').length) {
-                            $residents.append(new Option(item.text, id));
-                        }
-                    });
-
-                    var toRestore = [];
-                    results.forEach(function(item) {
-                        if (selected[String(item.id)]) {
-                            toRestore.push(String(item.id));
-                        }
-                    });
-                    $residents.val(toRestore);
-                    $residents.prop('disabled', false);
-                    notifyChange($residents);
+                    setParticipants(data.results || []);
                 })
                 .catch(function(error) {
                     if (error.name === 'AbortError') {
                         return;
                     }
-                    $residents.prop('disabled', false);
-                    notifyChange($residents);
+                    setParticipants([]);
                 });
         }
 
@@ -150,18 +173,62 @@
             attach(window.$);
         }
 
-        bindChangeEvent($groups[0], loadParticipants);
+        function start() {
+            if (!document.getElementById(fromId) ||
+                !document.getElementById(toId) ||
+                !window.SelectBox) {
+                return false;
+            }
 
-        if ($condominium.length) {
-            bindChangeEvent($condominium[0], loadParticipants);
+            bindChangeEvent($groups[0], loadParticipants);
+
+            if ($condominium.length) {
+                bindChangeEvent($condominium[0], loadParticipants);
+            }
+
+            loadParticipants();
+            return true;
         }
 
-        loadParticipants();
+        function waitForWidget(attemptsLeft) {
+            if (start()) {
+                return;
+            }
+            if (attemptsLeft <= 0) {
+                return;
+            }
+            setTimeout(function() {
+                waitForWidget(attemptsLeft - 1);
+            }, 50);
+        }
+
+        function scheduleInit() {
+            var run = function() {
+                setTimeout(function() {
+                    waitForWidget(100);
+                }, 0);
+            };
+            if (document.readyState === 'complete') {
+                run();
+            } else {
+                window.addEventListener('load', run);
+            }
+        }
+
+        scheduleInit();
     }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', initVirtualMeetingParticipants);
+    function bootstrap() {
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initVirtualMeetingParticipants);
+        } else {
+            initVirtualMeetingParticipants();
+        }
+    }
+
+    if (window.jQuery || window.django) {
+        bootstrap();
     } else {
-        initVirtualMeetingParticipants();
+        document.addEventListener('DOMContentLoaded', bootstrap);
     }
 })(django.jQuery || jQuery);

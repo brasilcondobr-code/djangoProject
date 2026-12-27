@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, MaxValueValidator
@@ -257,6 +258,24 @@ class Patrimony(models.Model):
     updated_at = models.DateTimeField(
         auto_now=True,
         verbose_name="Atualizado em",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="created_administrative_patrimonies",
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Usuário que criou o registro",
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="updated_administrative_patrimonies",
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Usuário de atualização",
     )
 
     class Meta:

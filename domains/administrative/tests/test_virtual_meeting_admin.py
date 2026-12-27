@@ -67,7 +67,10 @@ class TestVirtualMeetingAdmin:
         assert self.admin.search_fields == expected
 
     def test_admin_readonly_fields(self):
-        expected = ('created_by_user_display', 'created_at', 'updated_at', 'status_assembleia', 'email_log')
+        expected = (
+            'created_by_user', 'updated_by', 'created_at',
+            'updated_at', 'status_assembleia', 'email_log',
+        )
         assert self.admin.readonly_fields == expected
 
     def test_admin_fieldsets_tabs(self):
@@ -140,21 +143,45 @@ class TestVirtualMeetingAdmin:
         assert 'status_assembleia' in fields
         assert 'meeting_status' not in fields
 
-    def test_auditoria_fieldset_has_created_by_user_display(self):
+    def test_auditoria_fieldset_has_created_by_user_readonly(self):
         fieldsets = dict(self.admin.fieldsets)
         fields = fieldsets['Auditoria']['fields']
-        assert 'created_by_user_display' in fields
-        assert fields.index('created_by_user_display') < fields.index('created_at')
+        assert 'created_by_user' in fields
+        assert fields.index('created_by_user') < fields.index('created_at')
+        assert 'created_by_user' in self.admin.readonly_fields
+        assert 'created_by_user_display' not in fields
+        assert 'created_by_user_display' not in self.admin.readonly_fields
 
-    def test_created_by_user_display_renders_disabled_select_with_current_user(self, _condo, _assembly_status, _user):
-        from django.test import RequestFactory
-        request = RequestFactory().get('/admin/administrative/virtualmeeting/add/')
-        request.user = _user
-        self.admin.get_readonly_fields(request)
-        html = self.admin.created_by_user_display(None)
-        assert 'disabled' in html
-        assert 'selected' in html
+    def test_created_by_user_is_readonly_in_admin_change_view(self, _meeting, _user):
+        from django.test import Client
+        _meeting.created_by_user = _user
+        _meeting.save(update_fields=['created_by_user'])
+        _user.is_staff = True
+        _user.is_superuser = True
+        _user.save()
+        client = Client(HTTP_HOST='localhost')
+        client.force_login(_user)
+        resp = client.get(
+            f'/admin/administrative/virtualmeeting/{_meeting.pk}/change/'
+        )
+        assert resp.status_code == 200
+        html = resp.content.decode()
+        assert 'Criado por' in html
+        assert 'name="created_by_user"' not in html
         assert _user.username in html
+
+    def test_participating_resident_uses_filtered_select_multiple(self):
+        from django.contrib.admin.widgets import FilteredSelectMultiple
+        form = VirtualMeetingForm()
+        widget = form.fields['participating_resident'].widget
+        assert isinstance(widget, FilteredSelectMultiple)
+        assert widget.verbose_name == 'Participantes'
+        assert widget.is_stacked is False
+        assert widget.attrs.get('data-participants-url') == (
+            '/administrative/ajax/participants-by-group/'
+        )
+        assert 'admin/js/SelectBox.js' in form.media._js
+        assert 'admin/js/SelectFilter2.js' in form.media._js
 
     def test_status_assembleia_readonly_display(self, _meeting, _assembly_status):
         from domains.administrative.admin import VirtualMeetingAdmin
@@ -514,6 +541,9 @@ class TestVirtualMeetingAdmin:
         assert resp.status_code == 200
         html = resp.content.decode()
         assert 'virtualmeeting_participants.js' in html
+        assert 'SelectFilter2.js' in html
+        assert 'selectfilter' in html
+        assert 'data-field-name="Participantes"' in html
         assert 'id_participating_groups' in html
         assert 'id_participating_resident' in html
         assert f'value="{_resident_type.pk}" selected' in html

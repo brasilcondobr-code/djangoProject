@@ -74,8 +74,10 @@ class VirtualMeetingService:
 
     @staticmethod
     @transaction.atomic
-    def create_virtual_meeting(data):
+    def create_virtual_meeting(data, user=None):
         data = dict(data)
+        data.pop('created_by_user', None)
+        data.pop('updated_by', None)
         for field in ('title', 'president', 'secretary', 'location'):
             if field in data:
                 data[field] = VirtualMeetingService.normalize_text(data.get(field))
@@ -92,6 +94,10 @@ class VirtualMeetingService:
         if not data.get('meeting_status'):
             data['meeting_status'] = VirtualMeetingService.get_pending_status()
 
+        if user is not None:
+            data['created_by_user'] = user
+            data['updated_by'] = user
+
         virtual_meeting = VirtualMeeting.objects.create(**data)
         logger.info(
             'virtual_meeting_created',
@@ -105,8 +111,10 @@ class VirtualMeetingService:
 
     @staticmethod
     @transaction.atomic
-    def update_virtual_meeting(virtual_meeting, data):
+    def update_virtual_meeting(virtual_meeting, data, user=None):
         data = dict(data)
+        data.pop('created_by_user', None)
+        data.pop('updated_by', None)
         for field in ('title', 'president', 'secretary', 'location'):
             if field in data:
                 data[field] = VirtualMeetingService.normalize_text(data.get(field))
@@ -118,6 +126,8 @@ class VirtualMeetingService:
 
         for attr, value in data.items():
             setattr(virtual_meeting, attr, value)
+        if user is not None:
+            virtual_meeting.updated_by = user
         virtual_meeting.save()
         logger.info(
             'virtual_meeting_updated',

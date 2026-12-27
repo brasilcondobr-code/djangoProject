@@ -410,6 +410,24 @@ class TestNewReleaseAdminIntegration:
         assert 'value="01-2026"' in content
         assert "newrelease_admin.js" in content
 
+    def test_cobranca_change_page_renders_readonly(
+        self, _client, _user, _billing_release
+    ):
+        _client.force_login(_user)
+
+        response = _client.get(
+            reverse(
+                "admin:financial_newrelease_change",
+                args=[_billing_release.pk],
+            )
+        )
+
+        assert response.status_code == 200
+        content = response.content.decode()
+        assert "Lançamento Cobrado" in content
+        assert 'name="paymaster"' not in content
+        assert 'name="title"' not in content
+
     def test_add_sets_status_and_audit(
         self,
         _client,

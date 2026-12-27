@@ -32,11 +32,21 @@ class Task(models.Model):
     )
     created_by_user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         blank=True,
         null=True,
+        editable=False,
         related_name='created_tasks',
         verbose_name='Criado por',
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        editable=False,
+        related_name='updated_tasks',
+        verbose_name='Atualizado por',
     )
     responsible_user = models.ForeignKey(
         settings.AUTH_USER_MODEL,

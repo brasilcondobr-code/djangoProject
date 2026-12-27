@@ -1,4 +1,5 @@
 from django import forms
+from django.contrib.admin.widgets import FilteredSelectMultiple
 from ckeditor.widgets import CKEditorWidget
 
 from domains.administrative.models.virtual_meeting import VirtualMeeting
@@ -45,11 +46,12 @@ class VirtualMeetingForm(forms.ModelForm):
     participating_resident = forms.ModelMultipleChoiceField(
         queryset=Resident.objects.none(),
         required=True,
-        widget=forms.SelectMultiple(
+        widget=FilteredSelectMultiple(
+            verbose_name='Participantes',
+            is_stacked=False,
             attrs={
-                'class': 'form-control select2-dependent-target',
-                'data-placeholder': 'Selecione os participantes',
                 'aria-label': 'Participantes',
+                'data-participants-url': '/administrative/ajax/participants-by-group/',
             },
         ),
         label='Participantes',

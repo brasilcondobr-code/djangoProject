@@ -39,19 +39,55 @@ class TestTaskAdmin:
         assert self.admin.search_fields == expected
 
     def test_admin_readonly_fields(self):
-        expected = ('created_by_user', 'created_at', 'updated_at')
+        expected = ('created_by_user', 'updated_by', 'created_at', 'updated_at')
         assert self.admin.readonly_fields == expected
 
-    def test_admin_fieldsets_has_principal(self):
+    def test_admin_fieldsets_has_principal_and_auditoria(self):
         fieldsets = self.admin.fieldsets
-        assert len(fieldsets) == 1
-        assert fieldsets[0][0] == 'Principal'
+        assert len(fieldsets) == 2
+        assert [title for title, _ in fieldsets] == ['Principal', 'Auditoria']
+
+    def test_admin_jazzmin_section_order_places_auditoria_last(self):
+        assert self.admin.jazzmin_section_order == (
+            'Principal',
+            'Históricos da Tarefa',
+            'Auditoria',
+        )
+
+    def test_admin_auditoria_tab_is_after_task_history(self, _condo, _user):
+        from datetime import date
+        from django.test import Client
+        from jazzmin.templatetags.jazzmin import get_sections
+
+        task = Task.objects.create(
+            condominium=_condo,
+            title='Tarefa ordem das abas',
+            release_date=date(2026, 8, 1),
+            estimated_completion_date=date(2026, 9, 1),
+            description='Descrição da tarefa',
+        )
+        _user.is_staff = True
+        _user.is_superuser = True
+        _user.save()
+        client = Client(HTTP_HOST='localhost')
+        client.force_login(_user)
+        resp = client.get(f'/admin/administrative/task/{task.pk}/change/')
+        assert resp.status_code == 200
+        sections = get_sections(
+            resp.context['adminform'],
+            resp.context['inline_admin_formsets'],
+        )
+        assert [section.name for section in sections] == [
+            'Principal',
+            'Históricos da Tarefa',
+            'Auditoria',
+        ]
 
     def test_admin_fields_in_principal(self):
-        fieldsets = self.admin.fieldsets
-        fields = fieldsets[0][1]['fields']
+        fieldsets = dict(self.admin.fieldsets)
+        fields = fieldsets['Principal']['fields']
         assert 'condominium' in fields
-        assert 'created_by_user' in fields
+        assert 'created_by_user' not in fields
         assert 'responsible_user' in fields
         assert 'title' in fields
         assert 'release_date' in fields
@@ -60,3 +96,10 @@ class TestTaskAdmin:
         assert 'description' in fields
         assert 'is_active' in fields
         assert 'status' in fields
+
+    def test_admin_auditoria_fields(self):
+        fieldsets = dict(self.admin.fieldsets)
+        fields = fieldsets['Auditoria']['fields']
+        assert fields == (
+            'created_by_user', 'updated_by', 'created_at', 'updated_at',
+        )

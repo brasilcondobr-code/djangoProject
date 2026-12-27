@@ -41,7 +41,7 @@ class TestBankAccountAdmin:
         assert self.admin.search_fields == expected
 
     def test_admin_readonly_fields(self):
-        expected = ('created_at', 'updated_at')
+        expected = ('created_by', 'updated_by', 'created_at', 'updated_at')
         assert self.admin.readonly_fields == expected
 
     def test_admin_list_select_related(self):

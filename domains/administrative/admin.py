@@ -1,5 +1,4 @@
 from django.contrib import admin, messages
-from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models
 from django.http import HttpResponse, HttpResponseRedirect
@@ -33,7 +32,18 @@ from domains.administrative.services.meter_service import MeterService
 from domains.administrative.services.patrimony_service import PatrimonyService
 from domains.administrative.services.tasks_service import TaskService
 
- 
+
+AUDIT_FIELDS = ('created_by', 'updated_by', 'created_at', 'updated_at')
+
+
+class AdministrativeAuditAdminMixin:
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.created_by = request.user
+        obj.updated_by = request.user
+        super().save_model(request, obj, form, change)
+
+
 class ExportCsvMixin:
 
     def init(self, model, *args, **kwargs):
@@ -56,7 +66,7 @@ class ExportCsvMixin:
 
 
 @admin.register(Meters)
-class MeterAdmin(admin.ModelAdmin):
+class MeterAdmin(AdministrativeAuditAdminMixin, admin.ModelAdmin):
     form = MetersForm
 
     list_display = (
@@ -85,10 +95,7 @@ class MeterAdmin(admin.ModelAdmin):
         "composition",
     )
 
-    readonly_fields = (
-        "created_at",
-        "updated_at",
-    )
+    readonly_fields = AUDIT_FIELDS
 
     fieldsets = (
         (
@@ -111,10 +118,7 @@ class MeterAdmin(admin.ModelAdmin):
         (
             "Auditoria",
             {
-                "fields": (
-                    "created_at",
-                    "updated_at",
-                ),
+                "fields": AUDIT_FIELDS,
                 "classes": (
                     "collapse",
                 ),
@@ -132,12 +136,12 @@ class MeterAdmin(admin.ModelAdmin):
 
  
 @admin.register(Bank)
-class BankAdmin(ExportCsvMixin, admin.ModelAdmin):
+class BankAdmin(AdministrativeAuditAdminMixin, ExportCsvMixin, admin.ModelAdmin):
     form = BankForm
     list_display = ('compe', 'bank_name', 'is_active')
     search_fields = ('bank_name', 'compe')
     list_filter = ('is_active',)
-    readonly_fields = ('created_at', 'updated_at')
+    readonly_fields = AUDIT_FIELDS
     
     fieldsets = (
         ('Principal', {
@@ -148,6 +152,10 @@ class BankAdmin(ExportCsvMixin, admin.ModelAdmin):
                 'full_name_manager', 'phone1_manager', 'phone2_manager', 
                 'phone3_manager', 'email_manager',
             )
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+            'classes': ('collapse',),
         }),
     )
 
@@ -161,7 +169,7 @@ class BankAdmin(ExportCsvMixin, admin.ModelAdmin):
 
 
 @admin.register(BankAccount)
-class BankAccountAdmin(ExportCsvMixin, admin.ModelAdmin):
+class BankAccountAdmin(AdministrativeAuditAdminMixin, ExportCsvMixin, admin.ModelAdmin):
     form = BankAccountForm
 
     list_display = (
@@ -193,10 +201,7 @@ class BankAccountAdmin(ExportCsvMixin, admin.ModelAdmin):
         'condominium__name',
     )
 
-    readonly_fields = (
-        'created_at',
-        'updated_at',
-    )
+    readonly_fields = AUDIT_FIELDS
 
     list_select_related = (
         'bank',
@@ -225,10 +230,7 @@ class BankAccountAdmin(ExportCsvMixin, admin.ModelAdmin):
         (
             'Auditoria',
             {
-                'fields': (
-                    'created_at',
-                    'updated_at',
-                ),
+                'fields': AUDIT_FIELDS,
                 'classes': ('collapse',),
             },
         ),
@@ -244,12 +246,12 @@ class BankAccountAdmin(ExportCsvMixin, admin.ModelAdmin):
 
 
 @admin.register(Circular)
-class CircularAdmin(admin.ModelAdmin):
+class CircularAdmin(AdministrativeAuditAdminMixin, admin.ModelAdmin):
     form = CircularForm
     list_display = ('title', 'release_date', 'is_active', 'connection_status')
     list_filter = ('condominium', 'is_active', 'connection_status')
     search_fields = ('title', 'circular_content')
-    readonly_fields = ('created_at', 'updated_at', 'logs')
+    readonly_fields = AUDIT_FIELDS + ('logs',)
     actions = ['send_to_email_queue']
     filter_horizontal = ('condominium', 'types_residents')
 
@@ -261,7 +263,7 @@ class CircularAdmin(admin.ModelAdmin):
             'fields': ('email_smtp_configuration', 'connection_status', 'logs'),
         }),
         ('Auditoria', {
-            'fields': ('created_at', 'updated_at'),
+            'fields': AUDIT_FIELDS,
             'classes': ('collapse',)
         }),
     )
@@ -365,7 +367,7 @@ class CircularAdmin(admin.ModelAdmin):
 
 
 @admin.register(Documents)
-class DocumentsAdmin(admin.ModelAdmin):
+class DocumentsAdmin(AdministrativeAuditAdminMixin, admin.ModelAdmin):
     form = DocumentsForm
 
     list_display = (
@@ -390,10 +392,7 @@ class DocumentsAdmin(admin.ModelAdmin):
         "condominium__name",
     )
 
-    readonly_fields = (
-        "created_at",
-        "updated_at",
-    )
+    readonly_fields = AUDIT_FIELDS
 
     fieldsets = (
         (
@@ -413,10 +412,7 @@ class DocumentsAdmin(admin.ModelAdmin):
         (
             "Auditoria",
             {
-                "fields": (
-                    "created_at",
-                    "updated_at",
-                ),
+                "fields": AUDIT_FIELDS,
                 "classes": (
                     "collapse",
                 ),
@@ -425,7 +421,7 @@ class DocumentsAdmin(admin.ModelAdmin):
     )
 
 @admin.register(Infraction)
-class InfractionAdmin(admin.ModelAdmin):
+class InfractionAdmin(AdministrativeAuditAdminMixin, admin.ModelAdmin):
     form = InfractionsForm
 
     list_display = (
@@ -452,11 +448,7 @@ class InfractionAdmin(admin.ModelAdmin):
         "infractionContent",
     )
 
-    readonly_fields = (
-        "created_at",
-        "updated_at",
-        "logs",
-    )
+    readonly_fields = AUDIT_FIELDS + ("logs",)
     actions = ['send_to_email_queue']
     filter_horizontal = ('condominium', 'types_residents')
 
@@ -489,10 +481,7 @@ class InfractionAdmin(admin.ModelAdmin):
         (
             "Auditoria",
             {
-                "fields": (
-                    "created_at",
-                    "updated_at",
-                ),
+                "fields": AUDIT_FIELDS,
                 "classes": (
                     "collapse",
                 ),
@@ -606,7 +595,7 @@ class InfractionAdmin(admin.ModelAdmin):
 
 
 @admin.register(Patrimony)
-class PatrimonyAdmin(admin.ModelAdmin):
+class PatrimonyAdmin(AdministrativeAuditAdminMixin, admin.ModelAdmin):
     form = PatrimonyForm
 
     list_display = (
@@ -642,6 +631,8 @@ class PatrimonyAdmin(admin.ModelAdmin):
 
     readonly_fields = (
         "asset_code",
+        "created_by",
+        "updated_by",
         "created_at",
         "updated_at",
     )
@@ -676,6 +667,7 @@ class PatrimonyAdmin(admin.ModelAdmin):
                     "asset_brand",
                     "asset_model",
                     "quantity",
+                    "is_active",
                 ),
             },
         ),
@@ -722,7 +714,8 @@ class PatrimonyAdmin(admin.ModelAdmin):
             {
                 "fields": (
                     "responsible_person",
-                    "is_active",
+                    "created_by",
+                    "updated_by",
                     "created_at",
                     "updated_at",
                 ),
@@ -1009,6 +1002,11 @@ class TaskHistoryInline(admin.TabularInline):
 class TaskAdmin(admin.ModelAdmin):
     form = TaskForm
     inlines = [TaskHistoryInline]
+    jazzmin_section_order = (
+        'Principal',
+        'Históricos da Tarefa',
+        'Auditoria',
+    )
     list_display = (
         'condominium', 'title', 'responsible_user', 'status',
         'release_date', 'estimated_completion_date',
@@ -1025,17 +1023,23 @@ class TaskAdmin(admin.ModelAdmin):
         'condominium', 'responsible_user', 'status',
     )
     readonly_fields = (
-        'created_by_user', 'created_at', 'updated_at',
+        'created_by_user', 'updated_by', 'created_at', 'updated_at',
     )
     autocomplete_fields = []
     ordering = ('-created_at',)
     fieldsets = (
         ('Principal', {
             'fields': (
-                'condominium', 'created_by_user', 'responsible_user',
+                'condominium', 'responsible_user',
                 'title', 'release_date', 'estimated_completion_date',
                 'completion_date', 'description', 'is_active', 'status',
             ),
+        }),
+        ('Auditoria', {
+            'fields': (
+                'created_by_user', 'updated_by', 'created_at', 'updated_at',
+            ),
+            'classes': ('collapse',),
         }),
     )
     actions = ['bulk_update_status', 'bulk_complete_tasks']
@@ -1051,8 +1055,11 @@ class TaskAdmin(admin.ModelAdmin):
         return {'created_by_user': request.user}
 
     def save_model(self, request, obj, form, change):
-        if not obj.pk:
-            obj.created_by_user = request.user
+        user = getattr(request, 'user', None) if request is not None else None
+        if not change and user is not None:
+            obj.created_by_user = user
+        if user is not None:
+            obj.updated_by = user
         super().save_model(request, obj, form, change)
 
     def save_formset(self, request, form, formset, change):
@@ -1191,8 +1198,8 @@ class VirtualMeetingAdmin(admin.ModelAdmin):
         'condominium', 'meeting_status',
     )
     readonly_fields = (
-        'created_by_user_display', 'created_at', 'updated_at', 'status_assembleia',
-        'email_log',
+        'created_by_user', 'updated_by', 'created_at', 'updated_at',
+        'status_assembleia', 'email_log',
     )
     autocomplete_fields = ('condominium', 'voting_type')
     ordering = ('-created_at',)
@@ -1238,7 +1245,10 @@ class VirtualMeetingAdmin(admin.ModelAdmin):
         }),
         ('Auditoria', {
             'classes': ('collapse',),
-            'fields': ('created_by_user_display', 'created_at', 'updated_at'),
+            'fields': (
+                'created_by_user', 'updated_by',
+                'created_at', 'updated_at',
+            ),
         }),
     )
     actions = ['enviar_fila_email']
@@ -1253,7 +1263,7 @@ class VirtualMeetingAdmin(admin.ModelAdmin):
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related(
-            'condominium', 'meeting_status',
+            'condominium', 'meeting_status', 'created_by_user',
             'email_smtp_configuration', 'connection_status',
         ).prefetch_related(
             'participating_groups', 'participating_resident',
@@ -1264,26 +1274,6 @@ class VirtualMeetingAdmin(admin.ModelAdmin):
             kwargs.pop('form_class', None)
             return db_field.formfield(**kwargs)
         return super().formfield_for_dbfield(db_field, request, **kwargs)
-
-    def get_readonly_fields(self, request, obj=None):
-        self._current_user = request.user
-        return super().get_readonly_fields(request, obj)
-
-    def created_by_user_display(self, obj):
-        from django.utils.html import format_html, mark_safe
-
-        user = getattr(self, '_current_user', None)
-        if user is None:
-            user = obj.created_by_user if obj else None
-        options = []
-        for u in User.objects.all().order_by('username'):
-            selected = ' selected' if user and u.pk == user.pk else ''
-            options.append(f'<option value="{u.pk}"{selected}>{u.username}</option>')
-        return format_html(
-            '<select class="form-control" disabled>{}</select>',
-            mark_safe(''.join(options)),
-        )
-    created_by_user_display.short_description = 'Criado por'
 
     def status_assembleia(self, obj):
         from domains.administrative.services.virtual_meeting_service import VirtualMeetingService
@@ -1307,6 +1297,9 @@ class VirtualMeetingAdmin(admin.ModelAdmin):
             user = getattr(request, 'user', None)
             if user is not None:
                 obj.created_by_user = user
+        user = getattr(request, 'user', None)
+        if user is not None:
+            obj.updated_by = user
         super().save_model(request, obj, form, change)
 
     @admin.action(description='Enviar Fila E-mail')

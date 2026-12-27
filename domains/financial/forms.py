@@ -292,29 +292,33 @@ class NewReleaseForm(forms.ModelForm):
         else:
             paymaster_qs = Resident.objects.none()
 
-        paymaster_field = self.fields["paymaster"]
-        paymaster_field.queryset = paymaster_qs.select_related(
-            "unit",
-            "unit__condominium",
-            "type_of_resident",
-        ).order_by("name")
-        paymaster_field.label_from_instance = paymaster_label
-        # No Admin, o widget de FK é envolvido por RelatedFieldWidgetWrapper.
-        # O atributo precisa ser gravado no widget interno, pois o wrapper não
-        # repassa atributos adicionais para o <select> renderizado.
-        paymaster_widget = self.fields["paymaster"].widget
-        while hasattr(paymaster_widget, "widget"):
-            paymaster_widget = paymaster_widget.widget
-        paymaster_widget.attrs["data-residents-url"] = reverse_lazy(
-            "admin:financial_newrelease_residents_by_unit"
-        )
+        if "paymaster" in self.fields:
+            paymaster_field = self.fields["paymaster"]
+            paymaster_field.queryset = paymaster_qs.select_related(
+                "unit",
+                "unit__condominium",
+                "type_of_resident",
+            ).order_by("name")
+            paymaster_field.label_from_instance = paymaster_label
+            # No Admin, o widget de FK é envolvido por
+            # RelatedFieldWidgetWrapper. O atributo precisa ser gravado no
+            # widget interno, pois o wrapper não repassa atributos adicionais
+            # para o <select> renderizado.
+            paymaster_widget = paymaster_field.widget
+            while hasattr(paymaster_widget, "widget"):
+                paymaster_widget = paymaster_widget.widget
+            paymaster_widget.attrs["data-residents-url"] = reverse_lazy(
+                "admin:financial_newrelease_residents_by_unit"
+            )
 
-        self.fields["chartOfAccounts"].queryset = (
-            ChartOfAccount.objects.select_related("condominium").all()
-        )
-        self.fields["fund"].queryset = (
-            FundFinancial.objects.select_related("condominium").all()
-        )
+        if "chartOfAccounts" in self.fields:
+            self.fields["chartOfAccounts"].queryset = (
+                ChartOfAccount.objects.select_related("condominium").all()
+            )
+        if "fund" in self.fields:
+            self.fields["fund"].queryset = (
+                FundFinancial.objects.select_related("condominium").all()
+            )
 
         if not self.is_bound:
             today = timezone.localdate()

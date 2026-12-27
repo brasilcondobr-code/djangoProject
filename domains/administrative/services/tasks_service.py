@@ -16,7 +16,13 @@ class TaskService:
     @staticmethod
     @transaction.atomic
     def create_task(user, validated_data):
-        task = Task.objects.create(**validated_data)
+        data = dict(validated_data)
+        data.pop('created_by_user', None)
+        data.pop('updated_by', None)
+        if user is not None:
+            data['created_by_user'] = user
+            data['updated_by'] = user
+        task = Task.objects.create(**data)
         logger.info(
             'task_created',
             extra={
@@ -34,8 +40,13 @@ class TaskService:
     def update_task(user, task, validated_data):
         if not TaskService.can_manage_task(user, task):
             raise PermissionDenied('Você não tem permissão para editar esta tarefa.')
-        for attr, value in validated_data.items():
+        data = dict(validated_data)
+        data.pop('created_by_user', None)
+        data.pop('updated_by', None)
+        for attr, value in data.items():
             setattr(task, attr, value)
+        if user is not None:
+            task.updated_by = user
         task.save()
         logger.info(
             'task_updated',
