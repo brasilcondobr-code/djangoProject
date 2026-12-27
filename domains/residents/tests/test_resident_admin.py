@@ -54,18 +54,20 @@ class TestResidentAdminLayout:
         assert principal_fields.index("payer") == (
             principal_fields.index("is_primary") + 1
         )
-        assert "is_active" not in principal_fields
+        assert principal_fields.index("is_active") == (
+            principal_fields.index("is_resident") + 1
+        )
 
     def test_auditoria_tab_contains_the_required_fields(self, model_admin):
         fieldsets = dict(model_admin.get_fieldsets(None))
 
         assert fieldsets["Auditoria"]["fields"] == (
-            "is_active",
             "created_by",
             "updated_by",
             "created_at",
             "updated_at",
         )
+        assert "is_active" not in fieldsets["Auditoria"]["fields"]
 
     def test_audit_fields_are_readonly(self, model_admin):
         for field in (

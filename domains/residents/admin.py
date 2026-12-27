@@ -26,13 +26,26 @@ class ExportCSVMixin:
     actions = ['export_as_csv']
 
 
+AUDIT_FIELDS = ('created_by', 'updated_by', 'created_at', 'updated_at')
+
+
+class ResidentsAuditAdminMixin:
+    readonly_fields = AUDIT_FIELDS
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.created_by = request.user
+        obj.updated_by = request.user
+        super().save_model(request, obj, form, change)
+
+
 @admin.register(Visitor)
-class VisitorAdmin(ExportCSVMixin, admin.ModelAdmin):
+class VisitorAdmin(ResidentsAuditAdminMixin, ExportCSVMixin, admin.ModelAdmin):
     form = VisitorFormAdmin
     list_display = ('name', 'condo_unit', 'photo', 'is_active')
     search_fields = ('condo_unit__unit_number', 'name')
     list_filter = ('condo_unit', 'is_active')
-    readonly_fields = ('created_at', 'updated_at', 'api_status', 'retorno_api', 'date_time_appointment')
+    readonly_fields = AUDIT_FIELDS + ('api_status', 'retorno_api', 'date_time_appointment')
     list_per_page = 25
     ordering = ['-created_at']
     
@@ -49,6 +62,9 @@ class VisitorAdmin(ExportCSVMixin, admin.ModelAdmin):
         ('Restrições', {
             'fields': ('types_visitor_restriction', 'restrictionVisitor_presentation_date', 'restrictionVisitor_validity_date', 'restrictionVisitor_observations', 'restrictionVisitor_file'),
         }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
     )
 
     def get_queryset(self, request):
@@ -64,13 +80,33 @@ class VisitorAdmin(ExportCSVMixin, admin.ModelAdmin):
 
 
 @admin.register(RealEstateAgency)
-class RealEstateAgencyAdmin(ExportCSVMixin, admin.ModelAdmin):
+class RealEstateAgencyAdmin(ResidentsAuditAdminMixin, ExportCSVMixin, admin.ModelAdmin):
     form = RealEstateAgencyFormAdmin
     list_display = ('name', 'phone', 'contact_person', 'condo_unit', 'is_active')
     search_fields = ('condo_unit__unit_number', 'name', 'contact_person')
-    readonly_fields = ('created_at', 'updated_at', 'is_active')
+    readonly_fields = AUDIT_FIELDS
     list_per_page = 25
     ordering = ['-created_at']
+    jazzmin_section_order = ('Principal', 'Auditoria')
+    fieldsets = (
+        ('Principal', {
+            'fields': (
+                'condo_unit',
+                'name',
+                'trade_name',
+                'cnpj',
+                'phone',
+                'email',
+                'website',
+                'address',
+                'contact_person',
+                'is_active',
+            ),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('condo_unit')
@@ -85,27 +121,56 @@ class RealEstateAgencyAdmin(ExportCSVMixin, admin.ModelAdmin):
 
 
 @admin.register(Emergency)
-class EmergencyAdmin(ExportCSVMixin, admin.ModelAdmin):
+class EmergencyAdmin(ResidentsAuditAdminMixin, ExportCSVMixin, admin.ModelAdmin):
     list_display = ('type', 'description', 'condo_unit', 'is_active')
     search_fields = ('condo_unit__unit_number', 'type', 'description')
     list_filter = ('condo_unit', 'type', 'is_active')
-    readonly_fields = ('created_at', 'updated_at')
+    readonly_fields = AUDIT_FIELDS
     list_per_page = 25
     ordering = ['-created_at']
+    jazzmin_section_order = ('Principal', 'Auditoria')
+    fieldsets = (
+        ('Principal', {
+            'fields': ('condo_unit', 'type', 'description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('condo_unit')
 
 
 @admin.register(Vehicle)
-class VehicleAdmin(ExportCSVMixin, admin.ModelAdmin):
+class VehicleAdmin(ResidentsAuditAdminMixin, ExportCSVMixin, admin.ModelAdmin):
     form = VehicleFormAdmin
     list_display = ('license_plate', 'vehicle_type', 'brand', 'model', 'color', 'condo_unit', 'photo', 'is_active')
     search_fields = ('condo_unit__unit_number', 'license_plate')
     list_filter = ('condo_unit', 'vehicle_type', 'is_active')
-    readonly_fields = ('created_at', 'updated_at')
+    readonly_fields = AUDIT_FIELDS
     list_per_page = 25
     ordering = ['-created_at']
+    jazzmin_section_order = ('Principal', 'Auditoria')
+    fieldsets = (
+        ('Principal', {
+            'fields': (
+                'condo_unit',
+                'vehicle_type',
+                'license_plate',
+                'brand',
+                'model',
+                'color',
+                'year',
+                'garage_space',
+                'photo',
+                'is_active',
+            ),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('condo_unit')
@@ -120,13 +185,33 @@ class VehicleAdmin(ExportCSVMixin, admin.ModelAdmin):
 
 
 @admin.register(Animal)
-class AnimalAdmin(ExportCSVMixin, admin.ModelAdmin):
+class AnimalAdmin(ResidentsAuditAdminMixin, ExportCSVMixin, admin.ModelAdmin):
     list_display = ('name', 'species', 'condo_unit', 'photo', 'is_active')
     search_fields = ('condo_unit__unit_number', 'name', 'species')
     list_filter = ('condo_unit', 'species', 'is_active')
-    readonly_fields = ('created_at', 'updated_at')
+    readonly_fields = AUDIT_FIELDS
     list_per_page = 25
     ordering = ['-created_at']
+    jazzmin_section_order = ('Principal', 'Auditoria')
+    fieldsets = (
+        ('Principal', {
+            'fields': (
+                'condo_unit',
+                'name',
+                'species',
+                'breed',
+                'age',
+                'color',
+                'gender',
+                'photo',
+                'notes',
+                'is_active',
+            ),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('condo_unit')
@@ -141,14 +226,41 @@ class AnimalAdmin(ExportCSVMixin, admin.ModelAdmin):
 
 
 @admin.register(CondominiumUnit)
-class CondominiumUnitAdmin(ExportCSVMixin, admin.ModelAdmin):
+class CondominiumUnitAdmin(ResidentsAuditAdminMixin, ExportCSVMixin, admin.ModelAdmin):
     form = CondominiumUnitFormAdmin
     list_display = ('identification', 'tower', 'unit_number', 'floor', 'condominium')
     search_fields = ('unit_number', 'condominium__name')
     list_filter = ('tower', 'floor')
-    readonly_fields = ('created_at', 'updated_at')
+    readonly_fields = AUDIT_FIELDS
     list_per_page = 25
     ordering = ['unit_number']
+    jazzmin_section_order = ('Principal', 'Auditoria')
+    fieldsets = (
+        ('Principal', {
+            'fields': (
+                'condominium',
+                'tower',
+                'unit_number',
+                'floor',
+                'identification',
+                'unit_type',
+                'bedrooms',
+                'bathrooms',
+                'suites',
+                'garage_spaces',
+                'area_total',
+                'status',
+                'for_sale',
+                'for_rent',
+                'sale_price',
+                'rent_price',
+                'notes',
+            ),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('condominium')
@@ -163,18 +275,19 @@ class CondominiumUnitAdmin(ExportCSVMixin, admin.ModelAdmin):
 
 
 @admin.register(Resident)
-class ResidentAdmin(ExportCSVMixin, admin.ModelAdmin):
+class ResidentAdmin(ResidentsAuditAdminMixin, ExportCSVMixin, admin.ModelAdmin):
     form = ResidentFormAdmin
     list_display = ('name', 'type_of_resident', 'phone', 'email', 'unit', 'photo', 'is_active')
     search_fields = ('unit__unit_number', 'name', 'email')
     list_filter = ('type_of_resident', 'is_active')
-    readonly_fields = ('created_at', 'updated_at', 'created_by', 'updated_by', 'api_status', 'retorno_api', 'date_time_appointment')
+    readonly_fields = AUDIT_FIELDS + ('api_status', 'retorno_api', 'date_time_appointment')
     list_per_page = 25
     ordering = ['-created_at']
+    jazzmin_section_order = ('Principal', 'Receita Federal', 'Antecedentes', 'Auditoria')
     
     fieldsets = (
         ('Principal', {
-            'fields': ('unit', 'type_of_resident', 'name', 'email', 'phone', 'cpf', 'rg', 'sex', 'date_of_birth', 'profission', 'photo', 'is_primary', 'payer', 'is_resident'),
+            'fields': ('unit', 'type_of_resident', 'name', 'email', 'phone', 'cpf', 'rg', 'sex', 'date_of_birth', 'profission', 'photo', 'is_primary', 'payer', 'is_resident', 'is_active'),
         }),
         ('Receita Federal', {
             'fields': ('situation', 'regular', 'death', 'api_status', 'retorno_api', 'date_time_appointment'),
@@ -183,15 +296,9 @@ class ResidentAdmin(ExportCSVMixin, admin.ModelAdmin):
             'fields': ('certificate_presentation_date', 'certificate_validity', 'observations_certificate', 'certificate_file'),
         }),
         ('Auditoria', {
-            'fields': ('is_active', 'created_by', 'updated_by', 'created_at', 'updated_at'),
+            'fields': AUDIT_FIELDS,
         }),
     )
-
-    def save_model(self, request, obj, form, change):
-        if not change:
-            obj.created_by = request.user
-        obj.updated_by = request.user
-        super().save_model(request, obj, form, change)
 
     def changeform_view(self, request, object_id=None, form_url='', extra_context=None):
         try:
@@ -225,13 +332,29 @@ class ResidentAdmin(ExportCSVMixin, admin.ModelAdmin):
 
 
 @admin.register(Documents)
-class DocumentsAdmin(ExportCSVMixin, admin.ModelAdmin):
+class DocumentsAdmin(ResidentsAuditAdminMixin, ExportCSVMixin, admin.ModelAdmin):
     list_display = ('title','document_type', 'file', 'condo_unit', 'is_active')
     search_fields = ('condo_unit__unit_number', 'document_type', 'title')
     list_filter = ('document_type', 'is_active')
-    readonly_fields = ('created_at', 'updated_at')
+    readonly_fields = AUDIT_FIELDS
     list_per_page = 25
     ordering = ['-created_at']
+    jazzmin_section_order = ('Principal', 'Auditoria')
+    fieldsets = (
+        ('Principal', {
+            'fields': (
+                'condo_unit',
+                'title',
+                'document_type',
+                'file',
+                'description',
+                'is_active',
+            ),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('condo_unit')

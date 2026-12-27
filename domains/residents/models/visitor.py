@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from .condominium_unit import CondominiumUnit
 from .resident import Resident
@@ -105,8 +106,26 @@ class Visitor(models.Model):
         verbose_name="Arquivo"
     )
     
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Criado em")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Atualizado em")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_resident_visitors',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Usuário que criou o registro",
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_resident_visitors',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Usuário de atualização",
+    )
 
     class Meta:
         app_label = 'residents'

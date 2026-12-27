@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 class FloorChoices(models.TextChoices):
@@ -193,6 +194,24 @@ class CondominiumUnit(models.Model):
     notes = models.TextField(blank=True, verbose_name="Observações")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Criado em")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Atualizado em")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_resident_units',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Usuário que criou o registro",
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_resident_units',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Usuário de atualização",
+    )
 
     def __str__(self):
         condominium_name = getattr(self.condominium, "name", "")

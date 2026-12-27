@@ -633,6 +633,9 @@ class RealEstateAgencyFormAdmin(forms.ModelForm):
             'email': forms.EmailInput(attrs={'class': 'mask-email'}),            
             'website': forms.URLInput(attrs={'class': 'mask-website'}),
             'trade_name': forms.TextInput(attrs={'class': 'form-control'}),
+            'is_active': forms.CheckboxInput(
+                attrs={'class': 'form-check-input'}
+            ),
         }
         
         labels = {
@@ -718,6 +721,7 @@ class RealEstateAgencyFormAdmin(forms.ModelForm):
         self.fields['phone'].widget.attrs['class'] = 'mask-phone'
         self.fields['email'].widget.attrs['class'] = 'mask-email'
         self.fields['website'].widget.attrs['class'] = 'mask-website'
+        self.fields['is_active'].required = True
 
     def clean_cnpj(self):
         cnpj = self.cleaned_data.get('cnpj')
