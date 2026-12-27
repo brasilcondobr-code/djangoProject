@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from .business_sector import BusinessSector
 
@@ -96,6 +97,24 @@ class Entity(models.Model):
     
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Data de Criação")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Data de Atualização")
-    
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_personalities_entities',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário que criou o registro',
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_personalities_entities',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário de atualização',
+    )
+
     def __str__(self):
         return self.name

@@ -4,9 +4,22 @@ from .forms import BusinessSectorForm, EntityForm
 from domains.personalities.models.entity import Entity
 from domains.personalities.models.business_sector import BusinessSector
 
+AUDIT_FIELDS = ('created_by', 'updated_by', 'created_at', 'updated_at')
+
+
+class PersonalityAuditAdminMixin:
+    readonly_fields = AUDIT_FIELDS
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.created_by = request.user
+        obj.updated_by = request.user
+        super().save_model(request, obj, form, change)
+
+
 # Register your models here.
 @admin.register(BusinessSector)
-class BusinessSectorAdmin(admin.ModelAdmin):
+class BusinessSectorAdmin(PersonalityAuditAdminMixin, admin.ModelAdmin):
     form = BusinessSectorForm
     list_display = ('description', 'is_active')
     search_fields = ('description',)
@@ -17,8 +30,10 @@ class BusinessSectorAdmin(admin.ModelAdmin):
         (None, {
             'fields': ('description', 'is_active')
         }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
     )
-    readonly_fields = ('created_at', 'updated_at')
     
     class Meta:
         verbose_name = "1. Ramo de Atividade"
@@ -34,7 +49,7 @@ class BusinessSectorAdmin(admin.ModelAdmin):
 
 
 @admin.register(Entity)
-class EntityAdmin(admin.ModelAdmin):
+class EntityAdmin(PersonalityAuditAdminMixin, admin.ModelAdmin):
     form = EntityForm
     list_display = ('code', 'kind', 'business_sector', 'name', 'cpf_cnpj', 'is_active')
     list_display_links = ('code', 'name')
@@ -55,8 +70,11 @@ class EntityAdmin(admin.ModelAdmin):
         ('Receita Federal', {
             'fields': ('situation', 'regular', 'death', 'api_status', 'retorno_api', 'date_time_appointment'),
         }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
     )
-    readonly_fields = ('created_at', 'updated_at', 'api_status', 'retorno_api', 'date_time_appointment')
+    readonly_fields = AUDIT_FIELDS + ('api_status', 'retorno_api', 'date_time_appointment')
 
     def get_queryset(self, request):
         return super().get_queryset(request).order_by('business_sector', 'name')

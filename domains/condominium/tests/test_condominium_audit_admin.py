@@ -51,11 +51,13 @@ class TestCondominiumAuditAdminConfiguration:
 
         assert names == ["Principal", "Auditoria"]
 
-    def test_principal_fieldset_contains_file(self):
+    def test_principal_fieldset_contains_file_and_is_active_after_file(self):
         fields = self.model_admin.fieldsets[0][1]["fields"]
 
         assert "file" in fields
-        assert "is_active" not in fields
+        assert fields.index("is_active") == fields.index("file") + 1
+        assert "created_by" not in fields
+        assert "updated_by" not in fields
         assert "created_at" not in fields
         assert "updated_at" not in fields
 
@@ -63,12 +65,12 @@ class TestCondominiumAuditAdminConfiguration:
         fields = self.model_admin.fieldsets[1][1]["fields"]
 
         assert fields == (
-            "is_active",
             "created_by",
             "updated_by",
             "created_at",
             "updated_at",
         )
+        assert "is_active" not in fields
 
     def test_audit_fields_are_readonly(self):
         assert self.model_admin.readonly_fields == (
@@ -154,6 +156,8 @@ class TestCondominiumAuditAdminPages:
         assert 'name="file"' in content
         assert 'accept=".jpg,.jpeg,.png,.bmp"' in content
         assert "Logotipo" in content
+        assert 'name="is_active"' in content
+        assert content.index('name="file"') < content.index('name="is_active"')
         assert "Auditoria" in content
         assert "Usuário que criou o registro" in content
         assert "Usuário de atualização" in content

@@ -6,13 +6,25 @@ from domains.condominium.services import CondominiumService, CollaboratorService
 from shared.admin import BaseModelAdmin
 
 
+AUDIT_FIELDS = ('created_by', 'updated_by', 'created_at', 'updated_at')
+
+
+class CondominiumAuditAdminMixin:
+    readonly_fields = AUDIT_FIELDS
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.created_by = request.user
+        obj.updated_by = request.user
+        super().save_model(request, obj, form, change)
+
+
 @admin.register(Condominium)
-class CondominiumAdmin(BaseModelAdmin):
+class CondominiumAdmin(CondominiumAuditAdminMixin, BaseModelAdmin):
     form = CondominiumFormAdmin
     list_display = ('code', 'name', 'cnpj', 'state_registration', 'municipal_registration', 'type_condominium', 'address', 'is_active')
     search_fields = ('name', 'code', 'cnpj')
     list_filter = ('code', 'is_active')
-    readonly_fields = ('created_by', 'updated_by', 'created_at', 'updated_at')
     jazzmin_section_order = ('Principal', 'Auditoria')
     fieldsets = (
         ('Principal', {
@@ -26,24 +38,13 @@ class CondominiumAdmin(BaseModelAdmin):
                 'struction_condominium',
                 'address',
                 'file',
+                'is_active',
             ),
         }),
         ('Auditoria', {
-            'fields': (
-                'is_active',
-                'created_by',
-                'updated_by',
-                'created_at',
-                'updated_at',
-            ),
+            'fields': AUDIT_FIELDS,
         }),
     )
-
-    def save_model(self, request, obj, form, change):
-        if not change:
-            obj.created_by = request.user
-        obj.updated_by = request.user
-        super().save_model(request, obj, form, change)
 
     class Media:
         js = (
@@ -55,18 +56,26 @@ class CondominiumAdmin(BaseModelAdmin):
 
 
 @admin.register(TypesCollaborator)
-class TypesCollaboratorsAdmin(BaseModelAdmin):
+class TypesCollaboratorsAdmin(CondominiumAuditAdminMixin, BaseModelAdmin):
     list_display = ('name', 'is_active')
     search_fields = ('name',)
     list_filter = ('is_active',)
+    fieldsets = (
+        ('Principal', {
+            'fields': ('name', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
 
 
 @admin.register(Collaborator)
-class CollaboratorsAdmin(BaseModelAdmin):
+class CollaboratorsAdmin(CondominiumAuditAdminMixin, BaseModelAdmin):
     list_display = ('name', 'email', 'phone_number', 'type_collaborator', 'condominium', 'photo', 'is_active')
     search_fields = ('condominium__name', 'name', 'email')
     list_filter = ('condominium', 'is_active')
-    readonly_fields = ('created_at', 'updated_at', 'api_status', 'retorno_api', 'date_time_appointment')
+    readonly_fields = AUDIT_FIELDS + ('api_status', 'retorno_api', 'date_time_appointment')
 
     fieldsets = (
         (None, {
@@ -88,6 +97,9 @@ class CollaboratorsAdmin(BaseModelAdmin):
         }),
         ('Antecedentes', {
             'fields': ('certificate_presentation_date', 'certificate_validity', 'observations_certificate', 'certificate_file'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
         }),
     )
 
