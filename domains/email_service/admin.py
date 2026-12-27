@@ -6,14 +6,35 @@ from core.services.smtp_validator_service import SMTPValidator
 from domains.email_service.services.queue_processor_service import QueueProcessorService
 from domains.email_service.services.retry_service import RetryService
 
+
+AUDIT_FIELDS = ('created_by', 'updated_by', 'created_at', 'updated_at')
+
+
+class EmailServiceAuditAdminMixin:
+    readonly_fields = AUDIT_FIELDS
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.created_by = request.user
+        obj.updated_by = request.user
+        super().save_model(request, obj, form, change)
+
+
 @admin.register(TypesProvider)
-class TypesProviderAdmin(admin.ModelAdmin):
+class TypesProviderAdmin(EmailServiceAuditAdminMixin, admin.ModelAdmin):
     form = TypesProviderForm
     list_display = ('provider', 'is_active')
     search_fields = ('provider',)
     list_filter = ('is_active',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Principal', {
+            'fields': ('provider', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
     
     class Meta:
         model = TypesProvider
@@ -26,13 +47,20 @@ class TypesProviderAdmin(admin.ModelAdmin):
             )
     
 @admin.register(ConnectionStatus)
-class ConnectionStatusAdmin(admin.ModelAdmin):
+class ConnectionStatusAdmin(EmailServiceAuditAdminMixin, admin.ModelAdmin):
     form = ConnectionStatusForm
     list_display = ('status', 'description', 'is_active')
     search_fields = ('status',)
     list_filter = ('status', 'is_active')
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Principal', {
+            'fields': ('status', 'description', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
     
     class Meta:
         model = ConnectionStatus
@@ -45,12 +73,19 @@ class ConnectionStatusAdmin(admin.ModelAdmin):
             )
     
 @admin.register(TypesPriority)
-class TypesPriorityAdmin(admin.ModelAdmin):
+class TypesPriorityAdmin(EmailServiceAuditAdminMixin, admin.ModelAdmin):
     list_display = ('priority', 'is_active')
     search_fields = ('priority',)
     list_filter = ('is_active',)
-    readonly_fields = ('created_at', 'updated_at')
     list_per_page = 25
+    fieldsets = (
+        ('Principal', {
+            'fields': ('priority', 'is_active'),
+        }),
+        ('Auditoria', {
+            'fields': AUDIT_FIELDS,
+        }),
+    )
     
     class Meta:
         model = TypesPriority
@@ -58,7 +93,7 @@ class TypesPriorityAdmin(admin.ModelAdmin):
         verbose_name_plural = "03. Tipos de Prioridade"
     
 @admin.register(SMTPConfiguration)
-class SMTPConfigurationAdmin(admin.ModelAdmin):
+class SMTPConfigurationAdmin(EmailServiceAuditAdminMixin, admin.ModelAdmin):
     form = SMTPConfigurationForm
     list_display = (
         'description',
@@ -78,11 +113,7 @@ class SMTPConfigurationAdmin(admin.ModelAdmin):
         'is_default',
         'is_active'
     )
-    readonly_fields = (
-        'created_at',
-        'updated_at',
-        'last_connection_tested_at'
-    )
+    readonly_fields = AUDIT_FIELDS + ('last_connection_tested_at',)
     
     fieldsets = (
         ('Principal', {
@@ -106,7 +137,7 @@ class SMTPConfigurationAdmin(admin.ModelAdmin):
             'classes': ('collapse',),
         }),
         ('Auditoria', {
-            'fields': ('created_at', 'updated_at'),
+            'fields': AUDIT_FIELDS,
             'classes': ('collapse',),
         }),
     )
@@ -123,7 +154,7 @@ class SMTPConfigurationAdmin(admin.ModelAdmin):
             SMTPService.set_default_configuration(obj.pk)
     
 @admin.register(UsageProfiles)
-class UsageProfilesAdmin(admin.ModelAdmin):
+class UsageProfilesAdmin(EmailServiceAuditAdminMixin, admin.ModelAdmin):
     list_display = (
         'purpose',
         'is_active',
@@ -139,10 +170,7 @@ class UsageProfilesAdmin(admin.ModelAdmin):
     ordering = (
         'purpose',
     )
-    readonly_fields = (
-        'created_at',
-        'updated_at',
-    )
+    readonly_fields = AUDIT_FIELDS
     fieldsets = (
         (
             'Principal',
@@ -156,21 +184,18 @@ class UsageProfilesAdmin(admin.ModelAdmin):
         (
             'Auditoria',
             {
-                'fields': (
-                    'created_at',
-                    'updated_at',
-                )
+                'fields': AUDIT_FIELDS,
             }
         ),
     )
     
     @admin.action(description='Ativar registros selecionados')
     def activate_profiles(self, request, queryset):
-        queryset.update(is_active=True)
+        queryset.update(is_active=True, updated_by=request.user)
     
     @admin.action(description='Desativar registros selecionados')
     def deactivate_profiles(self, request, queryset):
-        queryset.update(is_active=False)
+        queryset.update(is_active=False, updated_by=request.user)
     
     actions = ['activate_profiles', 'deactivate_profiles']
     

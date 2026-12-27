@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.core.validators import MinValueValidator
 from django.core.exceptions import ValidationError
@@ -9,6 +10,24 @@ class TypesProvider(models.Model):
     is_active = models.BooleanField(default=True, verbose_name="Ativo")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Criado em")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Atualizado em")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_email_service_typesprovider',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário que criou o registro',
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_email_service_typesprovider',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário de atualização',
+    )
     
     class Meta:
         verbose_name = "01. Tipo de Provedor"
@@ -24,6 +43,24 @@ class ConnectionStatus(models.Model):
     is_active = models.BooleanField(default=True, verbose_name="Ativo")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Criado em")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Atualizado em")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_email_service_connectionstatus',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário que criou o registro',
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_email_service_connectionstatus',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário de atualização',
+    )
     
     class Meta:
         verbose_name = "02. Status de Conexão"
@@ -38,6 +75,24 @@ class TypesPriority(models.Model):
     is_active = models.BooleanField(default=True, verbose_name="Ativo")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Criado em")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Atualizado em")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_email_service_typespriority',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário que criou o registro',
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_email_service_typespriority',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário de atualização',
+    )
     
     class Meta:
         verbose_name = "03. Tipo de Prioridade"
@@ -129,6 +184,24 @@ class SMTPConfiguration(models.Model):
     updated_at = models.DateTimeField(
         verbose_name='Atualizado em',
         auto_now=True
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_email_service_smtpconfiguration',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário que criou o registro',
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_email_service_smtpconfiguration',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário de atualização',
     )
     
     # Aba: API Configuration (Configuração API)
@@ -268,6 +341,24 @@ class UsageProfiles(models.Model):
     updated_at = models.DateTimeField(
         auto_now=True,
         verbose_name='Data de Atualização'
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_email_service_usageprofiles',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário que criou o registro',
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_email_service_usageprofiles',
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Usuário de atualização',
     )
     
     class Meta:
